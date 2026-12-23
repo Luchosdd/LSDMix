@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="lsdmix-grad" x1="38" y1="13" x2="218" y2="243" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00ECFE" />
+      <stop offset="50%" stop-color="#17B4F7" />
+      <stop offset="100%" stop-color="#3D44F4" />
+    </linearGradient>
+  </defs>
+  <g fill="url(#lsdmix-grad)">
+    <path d="M48 132 V74 Q48 67 55 67 H75 Q82 67 82 74 V132 H70 V89 A5 5 0 0 0 60 89 V132 Z" />
+    <rect x="38" y="139" width="54" height="24" rx="12" />
+    <path d="M48 170 H60 V192 A5 5 0 0 0 70 192 V170 H82 V207 Q82 214 75 214 H55 Q48 214 48 207 Z" />
+    <path d="M111 75 V20 Q111 13 118 13 H138 Q145 13 145 20 V75 H133 V35 A5 5 0 0 0 123 35 V75 Z" />
+    <rect x="101" y="82" width="54" height="24" rx="12" />
+    <path d="M111 113 H123 V221 A5 5 0 0 0 133 221 V113 H145 V236 Q145 243 138 243 H118 Q111 243 111 236 Z" />
+    <path d="M174 109 V49 Q174 42 181 42 H201 Q208 42 208 49 V109 H196 V64 A5 5 0 0 0 186 64 V109 Z" />
+    <rect x="164" y="116" width="54" height="24" rx="12" />
+    <path d="M174 147 H186 V192 A5 5 0 0 0 196 192 V147 H208 V207 Q208 214 201 214 H181 Q174 214 174 207 Z" />
+  </g>
+</svg>

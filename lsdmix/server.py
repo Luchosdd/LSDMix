@@ -1,0 +1,305 @@
+"""Local FastAPI + WebSocket API server for LSDMix (127.0.0.1:18820 only)."""
+
+from __future__ import annotations
+
+import asyncio
+import webbrowser
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Callable
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from lsdmix.service import LSDMixService
+
+from lsdmix.paths import get_app_root
+
+UI_DIR = get_app_root() / "ui"
+
+
+class VolumeRequest(BaseModel):
+    channel: str
+    volume: float = Field(..., ge=0.0, le=1.0)
+    muted: bool | None = None
+
+
+class ChatMixRequest(BaseModel):
+    balance: float = Field(..., ge=-1.0, le=1.0)
+
+
+class PresetSelectRequest(BaseModel):
+    channel: str
+    preset_id: str
+
+
+class EqPreviewRequest(BaseModel):
+    channel: str
+    preset: dict[str, Any]
+
+
+class AppRouteRequest(BaseModel):
+    exe: str
+    channel: str | None = None
+
+
+class SavePresetRequest(BaseModel):
+    preset: dict[str, Any]
+    activate: bool = True
+
+
+class MicTestRequest(BaseModel):
+    action: str
+    duration_sec: float = Field(10.0, ge=1.0, le=15.0)
+
+
+class OpenUrlRequest(BaseModel):
+    url: str
+
+
+ALLOWED_EXTERNAL_URLS = {
+    "https://vb-audio.com/Cable/",
+    "https://vb-audio.com/Cable/index.htm",
+    "https://www.nvidia.com/en-us/geforce/broadcasting/broadcast-sdk/resources/",
+}
+
+
+def create_app(
+    service: LSDMixService,
+    on_open_main: Callable[[], None] | None = None,
+) -> FastAPI:
+    clients: set[WebSocket] = set()
+    loop_holder: dict[str, asyncio.AbstractEventLoop | None] = {"loop": None}
+
+    async def broadcast_json(payload: dict[str, Any]) -> None:
+        dead: list[WebSocket] = []
+        for ws in list(clients):
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            clients.discard(ws)
+
+    def on_telemetry(payload: dict[str, Any]) -> None:
+        loop = loop_holder.get("loop")
+        if loop and clients and not loop.is_closed():
+            asyncio.run_coroutine_threadsafe(broadcast_json(payload), loop)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        loop_holder["loop"] = asyncio.get_running_loop()
+        service.add_telemetry_listener(on_telemetry)
+        try:
+            yield
+        finally:
+            service.remove_telemetry_listener(on_telemetry)
+
+    app = FastAPI(title="LSDMix Local API", version="0.4.0", lifespan=lifespan)
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        return {"ok": True, "engine_running": service.get_snapshot()["engine_running"]}
+
+    @app.get("/api/state")
+    def get_state() -> dict[str, Any]:
+        return service.get_snapshot()
+
+    @app.get("/api/sessions")
+    def get_sessions() -> dict[str, Any]:
+        snap = service.get_snapshot()
+        return {"sessions": snap["sessions"], "app_rules": snap["app_rules"]}
+
+    @app.get("/api/presets")
+    def list_presets(channel: str | None = None, q: str | None = None) -> dict[str, Any]:
+        all_p = service.store.get_all_presets()
+        if channel:
+            if channel in ("media", "aux"):
+                allowed = {channel, "game"}
+            else:
+                allowed = {channel}
+            all_p = [p for p in all_p if p.get("channel") in allowed]
+
+        if q:
+            ql = q.strip().lower()
+            all_p = [p for p in all_p if ql in p.get("name", "").lower()]
+
+        all_p.sort(
+            key=lambda p: (
+                0 if (channel and p.get("channel") == channel) else 1,
+                0 if (p.get("name", "").strip().lower() == "predeterminado") else 1,
+                0 if p.get("is_custom") else 1,
+                0 if p.get("is_favorite") else 1,
+                p.get("name", "").lower(),
+            )
+        )
+        if channel:
+            deduped: list[dict[str, Any]] = []
+            seen_names: set[str] = set()
+            for p in all_p:
+                key = p.get("name", "").strip().lower()
+                if key in seen_names:
+                    continue
+                seen_names.add(key)
+                deduped.append(p)
+            all_p = deduped
+            all_p.sort(
+                key=lambda p: (
+                    0 if (p.get("name", "").strip().lower() == "predeterminado") else 1,
+                    0 if p.get("is_custom") else 1,
+                    0 if (p.get("channel") == channel) else 1,
+                    p.get("name", "").lower(),
+                )
+            )
+        return {"count": len(all_p), "presets": all_p}
+
+    @app.post("/api/mixer/volume")
+    async def set_volume(req: VolumeRequest) -> dict[str, Any]:
+        try:
+            snap = service.set_channel_volume(req.channel, req.volume, req.muted)
+            await broadcast_json({"type": "state", "data": snap})
+            return snap
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/mixer/chatmix")
+    async def set_chatmix(req: ChatMixRequest) -> dict[str, Any]:
+        snap = service.set_chatmix(req.balance)
+        await broadcast_json({"type": "state", "data": snap})
+        return snap
+
+    @app.post("/api/mixer/preset")
+    async def select_preset(req: PresetSelectRequest) -> dict[str, Any]:
+        try:
+            snap = service.set_channel_preset(req.channel, req.preset_id)
+            await broadcast_json({"type": "state", "data": snap})
+            return snap
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/eq/preview")
+    def preview_eq(req: EqPreviewRequest) -> dict[str, bool]:
+        try:
+            service.preview_channel_eq(req.channel, req.preset)
+            return {"ok": True}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/mic/dsp")
+    async def update_mic_dsp(updates: dict[str, Any]) -> dict[str, Any]:
+        snap = service.update_mic_dsp(updates)
+        await broadcast_json({"type": "state", "data": snap})
+        return snap
+
+    @app.post("/api/mic/test")
+    async def mic_test(req: MicTestRequest) -> dict[str, Any]:
+        try:
+            return service.mic_test(req.action, req.duration_sec)
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/apps/route")
+    async def route_app(req: AppRouteRequest) -> dict[str, Any]:
+        try:
+            snap = service.assign_app_to_channel(req.exe, req.channel)
+            await broadcast_json({"type": "state", "data": snap})
+            return snap
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/presets/save")
+    async def save_preset(req: SavePresetRequest) -> dict[str, Any]:
+        res = service.save_preset(req.preset, activate=req.activate)
+        await broadcast_json({"type": "state", "data": res["state"]})
+        return res
+
+    @app.delete("/api/presets/{preset_id}")
+    async def delete_preset(preset_id: str) -> dict[str, Any]:
+        snap = service.delete_preset(preset_id)
+        await broadcast_json({"type": "state", "data": snap})
+        return snap
+
+    @app.post("/api/devices")
+    async def update_devices(updates: dict[str, Any]) -> dict[str, Any]:
+        snap = service.update_devices(updates)
+        await broadcast_json({"type": "state", "data": snap})
+        return snap
+
+    @app.post("/api/settings")
+    async def update_settings(updates: dict[str, Any]) -> dict[str, Any]:
+        snap = service.update_settings(updates)
+        await broadcast_json({"type": "state", "data": snap})
+        return snap
+
+    @app.post("/api/hotkeys")
+    async def update_hotkeys(updates: dict[str, Any]) -> dict[str, Any]:
+        snap = service.update_hotkeys(updates)
+        await broadcast_json({"type": "state", "data": snap})
+        return snap
+
+    @app.post("/api/devices/refresh")
+    async def refresh_devices() -> dict[str, Any]:
+        service.refresh_devices()
+        snap = service.get_snapshot()
+        await broadcast_json({"type": "state", "data": snap})
+        return snap
+
+    @app.post("/api/engine/restart")
+    async def restart_engine() -> dict[str, Any]:
+        service.restart_engine()
+        snap = service.get_snapshot()
+        await broadcast_json({"type": "state", "data": snap})
+        return snap
+
+    @app.post("/api/ui/open")
+    def open_main_ui() -> dict[str, bool]:
+        if on_open_main is not None:
+            on_open_main()
+        return {"ok": True}
+
+    @app.post("/api/open-url")
+    def open_external_url(req: OpenUrlRequest) -> dict[str, bool]:
+        if req.url not in ALLOWED_EXTERNAL_URLS:
+            raise HTTPException(status_code=400, detail="URL no permitida")
+        webbrowser.open(req.url)
+        return {"ok": True}
+
+    @app.websocket("/ws")
+    async def ws_endpoint(ws: WebSocket) -> None:
+        await ws.accept()
+        clients.add(ws)
+        try:
+            await ws.send_json({"type": "state", "data": service.get_snapshot()})
+            while True:
+                msg = await ws.receive_json()
+                action = msg.get("action")
+                if action == "ping":
+                    await ws.send_json({"type": "pong"})
+                elif action == "refresh_sessions":
+                    snap = service.get_snapshot()
+                    await ws.send_json(
+                        {
+                            "type": "sessions",
+                            "data": {
+                                "sessions": snap["sessions"],
+                                "app_rules": snap["app_rules"],
+                            },
+                        }
+                    )
+                elif action == "refresh_state":
+                    await ws.send_json({"type": "state", "data": service.get_snapshot()})
+        except (WebSocketDisconnect, Exception):
+            pass
+        finally:
+            clients.discard(ws)
+
+    if UI_DIR.exists():
+        app.mount("/static", StaticFiles(directory=str(UI_DIR)), name="static")
+
+        @app.get("/")
+        def index() -> FileResponse:
+            return FileResponse(str(UI_DIR / "index.html"))
+
+    return app

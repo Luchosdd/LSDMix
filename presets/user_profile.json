@@ -1,0 +1,1892 @@
+{
+  "schema_version": 1,
+  "exported_at": "2026-12-21T05:44:21.921789+00:00",
+  "source_db": "C:\\ProgramData\\SteelSeries\\GG\\apps\\sonar\\db\\database.db",
+  "mixer": {
+    "mode": "Classic",
+    "channels": {
+      "game": {
+        "volume": 1.0,
+        "muted": false,
+        "target_device_name": "",
+        "target_device_id": "",
+        "active_preset_id": "75e33d7d-8415-4c14-8eea-a67c89730b1d"
+      },
+      "chat": {
+        "volume": 1.0,
+        "muted": false,
+        "target_device_name": "",
+        "target_device_id": "",
+        "active_preset_id": "530c2792-ff02-47d9-9861-2dd108783f3c"
+      },
+      "media": {
+        "volume": 1.0,
+        "muted": false,
+        "target_device_name": "",
+        "target_device_id": "",
+        "active_preset_id": "bef7d9a1-5a46-4895-ac78-f05d36f5baf2"
+      },
+      "aux": {
+        "volume": 1.0,
+        "muted": false,
+        "target_device_name": "",
+        "target_device_id": "",
+        "active_preset_id": "855c8397-3fb7-4288-8a05-5b0e6601f2c1"
+      },
+      "mic": {
+        "volume": 1.0,
+        "muted": false,
+        "source_device_name": "",
+        "source_device_id": "",
+        "active_preset_id": "13a5973b-88ba-435a-970b-6eb70f04efaf"
+      }
+    }
+  },
+  "presets": {
+    "game": [
+      {
+        "id": "4da8c7b2-fffb-4194-9045-d8b883430aa8",
+        "name": "Compe",
+        "channel": "game",
+        "sonar_vad": 1,
+        "is_active": false,
+        "is_custom": true,
+        "is_favorite": true,
+        "is_modified_from_factory": true,
+        "global_enabled": true,
+        "eq_enabled": true,
+        "preamp_db": 0.0,
+        "bands": [
+          {
+            "band": 1,
+            "enabled": true,
+            "type": "high_shelf",
+            "sonar_type": "highShelving",
+            "frequency_hz": 20.0,
+            "gain_db": -1.5,
+            "q": 0.7071
+          },
+          {
+            "band": 2,
+            "enabled": true,
+            "type": "high_pass",
+            "sonar_type": "highPass",
+            "frequency_hz": 50.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 3,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 125.0,
+            "gain_db": 5.0,
+            "q": 1.5
+          },
+          {
+            "band": 4,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 180.0,
+            "gain_db": 2.5,
+            "q": 1.5
+          },
+          {
+            "band": 5,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 250.0,
+            "gain_db": 5.0,
+            "q": 1.5
+          },
+          {
+            "band": 6,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 7,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 2000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 8,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 4000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 9,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 8000.0,
+            "gain_db": 5.0,
+            "q": 0.7071
+          },
+          {
+            "band": 10,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 16000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          }
+        ],
+        "audio_enhancements": {
+          "bass_boost_db": 0.0,
+          "treble_boost_db": 0.0,
+          "voice_clarity": 0.0,
+          "smart_volume": {
+            "enabled": false,
+            "level": 0.0,
+            "loudness": "balanced"
+          },
+          "virtual_surround": {
+            "enabled": false,
+            "reverb_gain_db": -6.0,
+            "form_factor": "headphones"
+          }
+        }
+      },
+      {
+        "id": "e6979db3-3e00-4399-b58c-6f026c9ef6ba",
+        "name": "Custom",
+        "channel": "game",
+        "sonar_vad": 1,
+        "is_active": false,
+        "is_custom": true,
+        "is_favorite": true,
+        "is_modified_from_factory": true,
+        "global_enabled": true,
+        "eq_enabled": true,
+        "preamp_db": 0.0,
+        "bands": [
+          {
+            "band": 1,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 35.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 2,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 120.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 3,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 4,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 6000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 5,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 18000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 6,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 7,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 2000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 8,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 4000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 9,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 8000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 10,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 16000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          }
+        ],
+        "audio_enhancements": {
+          "bass_boost_db": 0.0,
+          "treble_boost_db": 0.0,
+          "voice_clarity": 0.0,
+          "smart_volume": {
+            "enabled": false,
+            "level": 0.0,
+            "loudness": "balanced"
+          },
+          "virtual_surround": {
+            "enabled": false,
+            "reverb_gain_db": -6.0,
+            "form_factor": "headphones"
+          }
+        }
+      },
+      {
+        "id": "75e33d7d-8415-4c14-8eea-a67c89730b1d",
+        "name": "Immersion",
+        "channel": "game",
+        "sonar_vad": 1,
+        "is_active": true,
+        "is_custom": true,
+        "is_favorite": true,
+        "is_modified_from_factory": true,
+        "global_enabled": true,
+        "eq_enabled": true,
+        "preamp_db": 0.0,
+        "bands": [
+          {
+            "band": 1,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 80.0,
+            "gain_db": 4.0,
+            "q": 0.707
+          },
+          {
+            "band": 2,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 150.0,
+            "gain_db": 2.0,
+            "q": 0.707
+          },
+          {
+            "band": 3,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 500.0,
+            "gain_db": -2.5,
+            "q": 0.707
+          },
+          {
+            "band": 4,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 6000.0,
+            "gain_db": 3.0,
+            "q": 0.707
+          },
+          {
+            "band": 5,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 12000.0,
+            "gain_db": 4.0,
+            "q": 0.707
+          },
+          {
+            "band": 6,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.707
+          },
+          {
+            "band": 7,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 2000.0,
+            "gain_db": 0.0,
+            "q": 0.707
+          },
+          {
+            "band": 8,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 4000.0,
+            "gain_db": 0.0,
+            "q": 0.707
+          },
+          {
+            "band": 9,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 8000.0,
+            "gain_db": 0.0,
+            "q": 0.707
+          },
+          {
+            "band": 10,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 16000.0,
+            "gain_db": 0.0,
+            "q": 0.707
+          }
+        ],
+        "audio_enhancements": {
+          "bass_boost_db": 1.0,
+          "treble_boost_db": 0.0,
+          "voice_clarity": 0.0,
+          "smart_volume": {
+            "enabled": false,
+            "level": 0.0,
+            "loudness": "balanced"
+          },
+          "virtual_surround": {
+            "enabled": true,
+            "reverb_gain_db": 0.0,
+            "form_factor": "headphones"
+          }
+        }
+      },
+      {
+        "id": "932c3712-f28f-4b1d-8028-f5a7ad2bb56e",
+        "name": "League of Legends",
+        "channel": "game",
+        "sonar_vad": 1,
+        "is_active": false,
+        "is_custom": false,
+        "is_favorite": false,
+        "is_modified_from_factory": false,
+        "global_enabled": true,
+        "eq_enabled": true,
+        "preamp_db": 0.0,
+        "bands": [
+          {
+            "band": 1,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 31.25,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 2,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 50.0,
+            "gain_db": 6.0,
+            "q": 1.0
+          },
+          {
+            "band": 3,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 100.0,
+            "gain_db": 4.0,
+            "q": 1.0
+          },
+          {
+            "band": 4,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 250.0,
+            "gain_db": -3.0,
+            "q": 0.7071
+          },
+          {
+            "band": 5,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 500.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 6,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 7,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 2000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 8,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 4000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 9,
+            "enabled": true,
+            "type": "high_shelf",
+            "sonar_type": "highShelving",
+            "frequency_hz": 8000.0,
+            "gain_db": 6.0,
+            "q": 0.7071
+          },
+          {
+            "band": 10,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 16000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          }
+        ],
+        "audio_enhancements": {
+          "bass_boost_db": 0.0,
+          "treble_boost_db": 0.0,
+          "voice_clarity": 0.0,
+          "smart_volume": {
+            "enabled": false,
+            "level": 0.0,
+            "loudness": "balanced"
+          },
+          "virtual_surround": {
+            "enabled": false,
+            "reverb_gain_db": -6.0,
+            "form_factor": "headphones"
+          }
+        }
+      }
+    ],
+    "chat": [
+      {
+        "id": "8003f4c1-3433-4ff5-923b-eb0719f687a3",
+        "name": "Custom",
+        "channel": "chat",
+        "sonar_vad": 2,
+        "is_active": false,
+        "is_custom": true,
+        "is_favorite": true,
+        "is_modified_from_factory": false,
+        "global_enabled": true,
+        "eq_enabled": true,
+        "preamp_db": 0.0,
+        "bands": [
+          {
+            "band": 1,
+            "enabled": true,
+            "type": "low_shelf",
+            "sonar_type": "lowShelving",
+            "frequency_hz": 31.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 2,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 62.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 3,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 125.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 4,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 250.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 5,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 500.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 6,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 7,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 2000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 8,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 4000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 9,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 8000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 10,
+            "enabled": true,
+            "type": "high_shelf",
+            "sonar_type": "highShelving",
+            "frequency_hz": 16000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          }
+        ],
+        "voice_dsp": {
+          "ai_noise_canceling": {
+            "enabled": false,
+            "strength": 0.9
+          },
+          "noise_gate": {
+            "enabled": false,
+            "threshold_db": -60.0,
+            "auto_enabled": false
+          },
+          "compressor_stabilizer": {
+            "enabled": false,
+            "amount": 0.0
+          },
+          "legacy_noise_reduction": {
+            "background_enabled": false,
+            "background_amount": 0.0,
+            "impact_enabled": false,
+            "impact_amount": 0.0
+          },
+          "echo_canceling": false
+        }
+      },
+      {
+        "id": "530c2792-ff02-47d9-9861-2dd108783f3c",
+        "name": "Clarity",
+        "channel": "chat",
+        "sonar_vad": 2,
+        "is_active": true,
+        "is_custom": false,
+        "is_favorite": true,
+        "is_modified_from_factory": false,
+        "global_enabled": true,
+        "eq_enabled": true,
+        "preamp_db": 0.0,
+        "bands": [
+          {
+            "band": 1,
+            "enabled": true,
+            "type": "low_shelf",
+            "sonar_type": "lowShelving",
+            "frequency_hz": 31.0,
+            "gain_db": -12.0,
+            "q": 0.7071
+          },
+          {
+            "band": 2,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 62.0,
+            "gain_db": -4.0,
+            "q": 0.7071
+          },
+          {
+            "band": 3,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 125.0,
+            "gain_db": -2.0,
+            "q": 0.7071
+          },
+          {
+            "band": 4,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 250.0,
+            "gain_db": -1.0,
+            "q": 0.7071
+          },
+          {
+            "band": 5,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 500.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 6,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 7,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 2000.0,
+            "gain_db": 4.0,
+            "q": 0.7071
+          },
+          {
+            "band": 8,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 4000.0,
+            "gain_db": 4.0,
+            "q": 0.7071
+          },
+          {
+            "band": 9,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 8000.0,
+            "gain_db": 5.0,
+            "q": 0.7071
+          },
+          {
+            "band": 10,
+            "enabled": true,
+            "type": "high_shelf",
+            "sonar_type": "highShelving",
+            "frequency_hz": 16000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          }
+        ],
+        "voice_dsp": {
+          "ai_noise_canceling": {
+            "enabled": false,
+            "strength": 0.9
+          },
+          "noise_gate": {
+            "enabled": false,
+            "threshold_db": -60.0,
+            "auto_enabled": false
+          },
+          "compressor_stabilizer": {
+            "enabled": false,
+            "amount": 0.0
+          },
+          "legacy_noise_reduction": {
+            "background_enabled": false,
+            "background_amount": 0.0,
+            "impact_enabled": false,
+            "impact_amount": 0.0
+          },
+          "echo_canceling": false
+        }
+      }
+    ],
+    "mic": [
+      {
+        "id": "790f3519-b9d9-4e5e-a7c6-2f6d53e55859",
+        "name": "Custom",
+        "channel": "mic",
+        "sonar_vad": 3,
+        "is_active": false,
+        "is_custom": true,
+        "is_favorite": true,
+        "is_modified_from_factory": true,
+        "global_enabled": true,
+        "eq_enabled": true,
+        "preamp_db": 0.0,
+        "bands": [
+          {
+            "band": 1,
+            "enabled": true,
+            "type": "low_shelf",
+            "sonar_type": "lowShelving",
+            "frequency_hz": 31.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 2,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 62.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 3,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 125.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 4,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 250.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 5,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 500.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 6,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 7,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 2000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 8,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 4000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 9,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 8000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 10,
+            "enabled": true,
+            "type": "high_shelf",
+            "sonar_type": "highShelving",
+            "frequency_hz": 16000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          }
+        ],
+        "voice_dsp": {
+          "ai_noise_canceling": {
+            "enabled": false,
+            "strength": 0.9
+          },
+          "noise_gate": {
+            "enabled": false,
+            "threshold_db": -60.0,
+            "auto_enabled": false
+          },
+          "compressor_stabilizer": {
+            "enabled": false,
+            "amount": 0.0
+          },
+          "legacy_noise_reduction": {
+            "background_enabled": false,
+            "background_amount": 0.0,
+            "impact_enabled": false,
+            "impact_amount": 0.0
+          },
+          "echo_canceling": false
+        }
+      },
+      {
+        "id": "1bbb3cd9-701f-4e6d-a548-4dd2c242d50a",
+        "name": "Balanced",
+        "channel": "mic",
+        "sonar_vad": 3,
+        "is_active": false,
+        "is_custom": false,
+        "is_favorite": true,
+        "is_modified_from_factory": true,
+        "global_enabled": true,
+        "eq_enabled": true,
+        "preamp_db": 0.0,
+        "bands": [
+          {
+            "band": 1,
+            "enabled": true,
+            "type": "low_shelf",
+            "sonar_type": "lowShelving",
+            "frequency_hz": 31.0,
+            "gain_db": -12.0,
+            "q": 0.7071
+          },
+          {
+            "band": 2,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 62.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 3,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 125.7364,
+            "gain_db": 3.9012,
+            "q": 0.7071
+          },
+          {
+            "band": 4,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 250.0,
+            "gain_db": -3.0,
+            "q": 0.7071
+          },
+          {
+            "band": 5,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 500.0,
+            "gain_db": -2.0,
+            "q": 0.7071
+          },
+          {
+            "band": 6,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 7,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 2000.0,
+            "gain_db": 2.0,
+            "q": 0.7071
+          },
+          {
+            "band": 8,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 4000.0,
+            "gain_db": 3.0,
+            "q": 0.7071
+          },
+          {
+            "band": 9,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 8000.0,
+            "gain_db": 1.0,
+            "q": 0.7071
+          },
+          {
+            "band": 10,
+            "enabled": true,
+            "type": "high_shelf",
+            "sonar_type": "highShelving",
+            "frequency_hz": 16000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          }
+        ],
+        "voice_dsp": {
+          "ai_noise_canceling": {
+            "enabled": true,
+            "strength": 0.9383
+          },
+          "noise_gate": {
+            "enabled": true,
+            "threshold_db": -47.0,
+            "auto_enabled": false
+          },
+          "compressor_stabilizer": {
+            "enabled": true,
+            "amount": 0.45
+          },
+          "legacy_noise_reduction": {
+            "background_enabled": false,
+            "background_amount": 0.0,
+            "impact_enabled": false,
+            "impact_amount": 0.0
+          },
+          "echo_canceling": false
+        }
+      },
+      {
+        "id": "13a5973b-88ba-435a-970b-6eb70f04efaf",
+        "name": "Broadcast Low Pitch",
+        "channel": "mic",
+        "sonar_vad": 3,
+        "is_active": true,
+        "is_custom": false,
+        "is_favorite": true,
+        "is_modified_from_factory": true,
+        "global_enabled": true,
+        "eq_enabled": true,
+        "preamp_db": 0.0,
+        "bands": [
+          {
+            "band": 1,
+            "enabled": true,
+            "type": "low_shelf",
+            "sonar_type": "lowShelving",
+            "frequency_hz": 31.0,
+            "gain_db": -12.0,
+            "q": 0.7071
+          },
+          {
+            "band": 2,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 62.0,
+            "gain_db": 2.0,
+            "q": 0.7071
+          },
+          {
+            "band": 3,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 125.0,
+            "gain_db": 5.0,
+            "q": 0.7071
+          },
+          {
+            "band": 4,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 250.0,
+            "gain_db": 2.0,
+            "q": 0.7071
+          },
+          {
+            "band": 5,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 500.0,
+            "gain_db": -3.0,
+            "q": 0.7071
+          },
+          {
+            "band": 6,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": -2.0,
+            "q": 0.7071
+          },
+          {
+            "band": 7,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 2000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 8,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 4000.0,
+            "gain_db": 3.0,
+            "q": 0.7071
+          },
+          {
+            "band": 9,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 8000.0,
+            "gain_db": 4.0,
+            "q": 0.7071
+          },
+          {
+            "band": 10,
+            "enabled": true,
+            "type": "high_shelf",
+            "sonar_type": "highShelving",
+            "frequency_hz": 16000.0,
+            "gain_db": 4.0,
+            "q": 0.7071
+          }
+        ],
+        "voice_dsp": {
+          "ai_noise_canceling": {
+            "enabled": true,
+            "strength": 0.9493
+          },
+          "noise_gate": {
+            "enabled": true,
+            "threshold_db": -47.0,
+            "auto_enabled": false
+          },
+          "compressor_stabilizer": {
+            "enabled": false,
+            "amount": 0.03
+          },
+          "legacy_noise_reduction": {
+            "background_enabled": false,
+            "background_amount": 0.0,
+            "impact_enabled": false,
+            "impact_amount": 0.0
+          },
+          "echo_canceling": false
+        }
+      }
+    ],
+    "media": [
+      {
+        "id": "3ba9a673-a89f-4d6a-8c5c-b490dc9acb10",
+        "name": "Custom",
+        "channel": "media",
+        "sonar_vad": 4,
+        "is_active": false,
+        "is_custom": true,
+        "is_favorite": false,
+        "is_modified_from_factory": true,
+        "global_enabled": true,
+        "eq_enabled": true,
+        "preamp_db": 0.0,
+        "bands": [
+          {
+            "band": 1,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 35.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 2,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 120.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 3,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 4,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 6000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 5,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 18000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 6,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 7,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 2000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 8,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 4000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 9,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 8000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 10,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 16000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          }
+        ],
+        "audio_enhancements": {
+          "bass_boost_db": 0.0,
+          "treble_boost_db": 0.0,
+          "voice_clarity": 0.0,
+          "smart_volume": {
+            "enabled": false,
+            "level": 0.0,
+            "loudness": "balanced"
+          },
+          "virtual_surround": {
+            "enabled": false,
+            "reverb_gain_db": -6.0,
+            "form_factor": "headphones"
+          }
+        }
+      },
+      {
+        "id": "bef7d9a1-5a46-4895-ac78-f05d36f5baf2",
+        "name": "Flat",
+        "channel": "media",
+        "sonar_vad": 4,
+        "is_active": true,
+        "is_custom": false,
+        "is_favorite": true,
+        "is_modified_from_factory": false,
+        "global_enabled": true,
+        "eq_enabled": true,
+        "preamp_db": 0.0,
+        "bands": [
+          {
+            "band": 1,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 35.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 2,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 120.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 3,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 4,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 6000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 5,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 18000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 6,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 7,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 2000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 8,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 4000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 9,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 8000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 10,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 16000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          }
+        ],
+        "audio_enhancements": {
+          "bass_boost_db": 0.0,
+          "treble_boost_db": 0.0,
+          "voice_clarity": 0.0,
+          "smart_volume": {
+            "enabled": false,
+            "level": 0.0,
+            "loudness": "balanced"
+          },
+          "virtual_surround": {
+            "enabled": false,
+            "reverb_gain_db": -6.0,
+            "form_factor": "headphones"
+          }
+        }
+      },
+      {
+        "id": "289a9546-190d-4250-98fd-84281359724c",
+        "name": "Movie: Immersion",
+        "channel": "media",
+        "sonar_vad": 4,
+        "is_active": false,
+        "is_custom": false,
+        "is_favorite": true,
+        "is_modified_from_factory": true,
+        "global_enabled": true,
+        "eq_enabled": true,
+        "preamp_db": 0.0,
+        "bands": [
+          {
+            "band": 1,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 80.0,
+            "gain_db": 4.0,
+            "q": 0.707
+          },
+          {
+            "band": 2,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 150.0,
+            "gain_db": 2.0,
+            "q": 0.707
+          },
+          {
+            "band": 3,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 500.0,
+            "gain_db": -2.5,
+            "q": 0.707
+          },
+          {
+            "band": 4,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 6000.0,
+            "gain_db": 3.0,
+            "q": 0.707
+          },
+          {
+            "band": 5,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 12000.0,
+            "gain_db": 4.0,
+            "q": 0.707
+          },
+          {
+            "band": 6,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.707
+          },
+          {
+            "band": 7,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 2000.0,
+            "gain_db": 0.0,
+            "q": 0.707
+          },
+          {
+            "band": 8,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 4000.0,
+            "gain_db": 0.0,
+            "q": 0.707
+          },
+          {
+            "band": 9,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 8000.0,
+            "gain_db": 0.0,
+            "q": 0.707
+          },
+          {
+            "band": 10,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 16000.0,
+            "gain_db": 0.0,
+            "q": 0.707
+          }
+        ],
+        "audio_enhancements": {
+          "bass_boost_db": 0.0,
+          "treble_boost_db": 0.0,
+          "voice_clarity": 0.0,
+          "smart_volume": {
+            "enabled": false,
+            "level": 0.0,
+            "loudness": "balanced"
+          },
+          "virtual_surround": {
+            "enabled": true,
+            "reverb_gain_db": 0.0,
+            "form_factor": "headphones"
+          }
+        }
+      }
+    ],
+    "aux": [
+      {
+        "id": "2b788628-29fb-41b0-a0a1-794569fa9322",
+        "name": "Custom",
+        "channel": "aux",
+        "sonar_vad": 5,
+        "is_active": false,
+        "is_custom": true,
+        "is_favorite": true,
+        "is_modified_from_factory": true,
+        "global_enabled": true,
+        "eq_enabled": true,
+        "preamp_db": 0.0,
+        "bands": [
+          {
+            "band": 1,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 35.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 2,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 120.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 3,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 4,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 6000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 5,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 18000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 6,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 7,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 2000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 8,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 4000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 9,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 8000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 10,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 16000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          }
+        ],
+        "audio_enhancements": {
+          "bass_boost_db": 0.0,
+          "treble_boost_db": 0.0,
+          "voice_clarity": 0.0,
+          "smart_volume": {
+            "enabled": false,
+            "level": 0.0,
+            "loudness": "balanced"
+          },
+          "virtual_surround": {
+            "enabled": false,
+            "reverb_gain_db": -6.0,
+            "form_factor": "headphones"
+          }
+        }
+      },
+      {
+        "id": "c7fcef93-d1f3-447d-b61b-6c9051d60ac4",
+        "name": "Flat",
+        "channel": "aux",
+        "sonar_vad": 5,
+        "is_active": false,
+        "is_custom": false,
+        "is_favorite": true,
+        "is_modified_from_factory": false,
+        "global_enabled": true,
+        "eq_enabled": true,
+        "preamp_db": 0.0,
+        "bands": [
+          {
+            "band": 1,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 35.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 2,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 120.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 3,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 4,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 6000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 5,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 18000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 6,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 7,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 2000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 8,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 4000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 9,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 8000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          },
+          {
+            "band": 10,
+            "enabled": false,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 16000.0,
+            "gain_db": 0.0,
+            "q": 0.7071
+          }
+        ],
+        "audio_enhancements": {
+          "bass_boost_db": 0.0,
+          "treble_boost_db": 0.0,
+          "voice_clarity": 0.0,
+          "smart_volume": {
+            "enabled": false,
+            "level": 0.0,
+            "loudness": "balanced"
+          },
+          "virtual_surround": {
+            "enabled": false,
+            "reverb_gain_db": -6.0,
+            "form_factor": "headphones"
+          }
+        }
+      },
+      {
+        "id": "855c8397-3fb7-4288-8a05-5b0e6601f2c1",
+        "name": "Music: Punchy",
+        "channel": "aux",
+        "sonar_vad": 5,
+        "is_active": true,
+        "is_custom": false,
+        "is_favorite": true,
+        "is_modified_from_factory": true,
+        "global_enabled": true,
+        "eq_enabled": true,
+        "preamp_db": 0.0,
+        "bands": [
+          {
+            "band": 1,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 31.25,
+            "gain_db": 0.0,
+            "q": 0.707
+          },
+          {
+            "band": 2,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 60.0,
+            "gain_db": 5.0,
+            "q": 0.707
+          },
+          {
+            "band": 3,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 125.0,
+            "gain_db": 0.0,
+            "q": 0.707
+          },
+          {
+            "band": 4,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 350.0,
+            "gain_db": -2.5,
+            "q": 0.707
+          },
+          {
+            "band": 5,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 500.0,
+            "gain_db": 0.0,
+            "q": 0.707
+          },
+          {
+            "band": 6,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 1000.0,
+            "gain_db": 0.0,
+            "q": 0.707
+          },
+          {
+            "band": 7,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 2000.0,
+            "gain_db": 0.0,
+            "q": 0.707
+          },
+          {
+            "band": 8,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 4000.0,
+            "gain_db": 0.0,
+            "q": 0.707
+          },
+          {
+            "band": 9,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 11000.0,
+            "gain_db": 5.0,
+            "q": 0.707
+          },
+          {
+            "band": 10,
+            "enabled": true,
+            "type": "peaking",
+            "sonar_type": "peakingEQ",
+            "frequency_hz": 16000.0,
+            "gain_db": 0.0,
+            "q": 0.707
+          }
+        ],
+        "audio_enhancements": {
+          "bass_boost_db": 2.0,
+          "treble_boost_db": 1.5,
+          "voice_clarity": 1.0,
+          "smart_volume": {
+            "enabled": false,
+            "level": 0.0,
+            "loudness": "balanced"
+          },
+          "virtual_surround": {
+            "enabled": false,
+            "reverb_gain_db": -3.0,
+            "form_factor": "headphones"
+          }
+        }
+      }
+    ]
+  }
+}

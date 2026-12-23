@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LSDMix — Audio Mixer &amp; DSP</title>
+  <link rel="icon" type="image/svg+xml" href="/static/assets/lsdmix_icon.svg" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header & Navigation -->
+    <header class="topbar">
+      <div class="brand-cluster">
+        <div class="brand-mark" aria-hidden="true">
+          <img src="/static/assets/lsdmix_icon.svg" alt="" class="brand-logo" />
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">LSDMix</span>
+          <span class="brand-sub">Multi-Bus DSP</span>
+        </div>
+      </div>
+
+      <nav class="main-tabs" id="main-tabs" role="tablist">
+        <button class="tab-btn active" data-tab="mixer">Mezcla</button>
+        <span class="tab-sep"></span>
+        <button class="tab-btn" data-tab="game"><span class="dot c-game"></span>En Juego</button>
+        <button class="tab-btn" data-tab="chat"><span class="dot c-chat"></span>Chat</button>
+        <button class="tab-btn" data-tab="media"><span class="dot c-media"></span>Medios</button>
+        <button class="tab-btn" data-tab="aux"><span class="dot c-aux"></span>Aux</button>
+        <button class="tab-btn" data-tab="mic"><span class="dot c-mic"></span>Micrófono</button>
+        <span class="tab-sep"></span>
+        <button class="tab-btn" data-tab="devices">Dispositivos</button>
+      </nav>
+
+      <div class="status-cluster">
+        <div class="status-pill" id="engine-status-pill" title="Estado del motor de audio Rust">
+          <span class="status-led" id="engine-led"></span>
+          <span id="engine-status-text">Conectando...</span>
+        </div>
+        <button class="icon-btn" id="btn-refresh-devices" title="Re-escanear dispositivos de audio">
+          <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        </button>
+        <button class="icon-btn" id="btn-open-settings" title="Configuración">
+          <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Error banner (hidden when healthy) -->
+    <div class="alert-banner hidden" id="error-banner">
+      <span id="error-banner-text"></span>
+      <button class="btn-ghost btn-xs" id="btn-restart-engine">Reiniciar motor</button>
+    </div>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- TAB 1: MEZCLA -->
+      <section class="tab-panel active" id="panel-mixer">
+        <div class="mixer-board">
+          <div class="mixer-grid" id="mixer-grid">
+            <!-- Rendered dynamically by app.js -->
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: EQUALIZER (reused cleanly for game / chat / media / aux / mic) -->
+      <section class="tab-panel" id="panel-eq">
+        <div class="eq-layout">
+          <aside class="eq-sidebar">
+            <div class="sidebar-header">
+              <div class="card-title-with-icon">
+                <span class="title-icon eq-chan-icon" id="eq-channel-icon"></span>
+                <h2 id="eq-channel-title">En Juego</h2>
+              </div>
+              <span class="bus-mode-badge" id="eq-bus-badge">Bus Virtual Activo</span>
+            </div>
+
+            <div class="preset-search-box">
+              <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="text" id="eq-preset-search" placeholder="Buscar perfil (ej. Predeterminado, Compe, Music)..." />
+            </div>
+
+            <div class="preset-list" id="eq-preset-list"></div>
+
+            <div class="sidebar-actions">
+              <button class="btn-primary btn-with-icon btn-center" id="btn-eq-save">
+                <svg class="svg-icon" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                Guardar cambios
+              </button>
+              <button class="btn-secondary btn-with-icon btn-center" id="btn-eq-save-as">
+                <svg class="svg-icon" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                Guardar como nuevo
+              </button>
+              <button class="btn-danger btn-with-icon btn-center hidden" id="btn-eq-delete">
+                <svg class="svg-icon" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+                Eliminar
+              </button>
+            </div>
+          </aside>
+
+          <div class="eq-main">
+            <div class="eq-toolbar">
+              <div class="eq-title-group">
+                <input type="text" id="eq-preset-name" class="preset-name-input" value="Compe" />
+                <label class="eq-switch-wrap">
+                  <span class="switch">
+                    <input type="checkbox" id="eq-enabled-toggle" checked />
+                    <span class="slider"></span>
+                  </span>
+                  <span>EQ Activo</span>
+                </label>
+              </div>
+              <div class="eq-preamp-control">
+                <span>Preamp</span>
+                <input type="range" id="eq-preamp-slider" min="-12" max="12" step="0.5" value="0" />
+                <span class="mono-val val-pill" id="eq-preamp-val">0.0 dB</span>
+              </div>
+              <button class="btn-ghost btn-sm btn-with-icon" id="btn-eq-flat">
+                <svg class="svg-icon" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+                Reset a Flat
+              </button>
+            </div>
+
+            <div class="eq-canvas-card">
+              <canvas id="eq-canvas"></canvas>
+              <div class="canvas-hint">Arrastrá los nodos para mover Frecuencia / Ganancia · Rueda del mouse sobre un nodo para ajustar factor Q</div>
+            </div>
+
+            <!-- Quick enhancement knobs (shown on game/media/aux) -->
+            <div class="enhancements-row" id="eq-enhancements-row">
+              <div class="knob-card">
+                <div class="knob-head">
+                  <span>Bass Boost <small>120 Hz</small></span>
+                  <span class="mono-val val-pill" id="enh-bass-val">0.0 dB</span>
+                </div>
+                <input type="range" id="enh-bass" min="-6" max="12" step="0.5" value="0" />
+              </div>
+              <div class="knob-card">
+                <div class="knob-head">
+                  <span>Voice Clarity <small>2.5 kHz</small></span>
+                  <span class="mono-val val-pill" id="enh-clarity-val">0.0 dB</span>
+                </div>
+                <input type="range" id="enh-clarity" min="-6" max="12" step="0.5" value="0" />
+              </div>
+              <div class="knob-card">
+                <div class="knob-head">
+                  <span>Treble Boost <small>6 kHz</small></span>
+                  <span class="mono-val val-pill" id="enh-treble-val">0.0 dB</span>
+                </div>
+                <input type="range" id="enh-treble" min="-6" max="12" step="0.5" value="0" />
+              </div>
+            </div>
+
+            <!-- Selected Band Fine Controls + 10-Band Selector -->
+            <div class="band-editor-card">
+              <div class="band-pills" id="eq-band-pills"></div>
+              <div class="band-controls" id="eq-band-controls">
+                <div class="field">
+                  <label>Estado</label>
+                  <label class="eq-switch-wrap compact">
+                    <span class="switch">
+                      <input type="checkbox" id="band-enabled" checked />
+                      <span class="slider"></span>
+                    </span>
+                    <span>Activa</span>
+                  </label>
+                </div>
+                <div class="field">
+                  <label>Tipo de filtro</label>
+                  <select id="band-type">
+                    <option value="peaking">Peaking EQ</option>
+                    <option value="low_shelf">Low Shelf</option>
+                    <option value="high_shelf">High Shelf</option>
+                    <option value="high_pass">High Pass</option>
+                    <option value="low_pass">Low Pass</option>
+                    <option value="notch">Notch</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Frecuencia (Hz)</label>
+                  <input type="number" id="band-freq" min="20" max="20000" step="1" value="1000" />
+                </div>
+                <div class="field">
+                  <label>Ganancia (dB)</label>
+                  <input type="number" id="band-gain" min="-15" max="15" step="0.5" value="0" />
+                </div>
+                <div class="field">
+                  <label>Factor Q</label>
+                  <input type="number" id="band-q" min="0.1" max="12" step="0.05" value="0.71" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: MICRÓFONO (Studio Redesign: Monitor + Multi-Engine AI + Gate/VAD + Gain + Voice EQ) -->
+      <section class="tab-panel" id="panel-mic">
+        <div class="mic-layout">
+          <div class="mic-dsp-column">
+            <!-- Studio Voice Monitor + Unified Action Dock + 10s Mic Test -->
+            <div class="card mic-meter-card">
+              <div class="card-header">
+                <div class="card-title-with-icon">
+                  <span class="title-icon amber">
+                    <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+                  </span>
+                  <h3>Monitor de Voz en Vivo</h3>
+                </div>
+                <div class="mic-badges">
+                  <span class="badge badge-engine" id="mic-ai-badge">Activo: DeepFilterNet 3</span>
+                  <span class="badge gate-closed" id="mic-gate-badge">GATE: CERRADO</span>
+                  <span class="badge mono-val" id="mic-lsnr-badge">Voz IA: --%</span>
+                </div>
+              </div>
+
+              <div class="meters-stack">
+                <div class="meter-row">
+                  <span class="meter-lbl">Entrada</span>
+                  <div class="meter-track">
+                    <div class="meter-fill mic-in" id="mic-in-bar"></div>
+                    <div class="gate-marker" id="mic-gate-marker" title="Umbral del Noise Gate"></div>
+                  </div>
+                  <span class="mono-val meter-db" id="mic-in-db">-96.0 dB</span>
+                </div>
+
+                <div class="meter-row">
+                  <span class="meter-lbl">Salida</span>
+                  <div class="meter-track">
+                    <div class="meter-fill mic-out" id="mic-out-bar"></div>
+                  </div>
+                  <span class="mono-val meter-db" id="mic-out-db">-96.0 dB</span>
+                </div>
+              </div>
+
+              <!-- Unified Single-Row Studio Action Dock -->
+              <div class="mic-action-dock">
+                <button class="btn-toggle" id="btn-mic-sidetone">Monitor en auriculares: OFF</button>
+                <button class="btn-toggle" id="btn-mic-bypass">Comparar A/B: OFF</button>
+                <span class="dock-sep"></span>
+                <button class="btn-toggle btn-rec-dock" id="btn-mic-test-rec">
+                  <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/></svg>
+                  Grabar 10 s
+                </button>
+                <button class="btn-toggle btn-play-dock hidden" id="btn-mic-test-play">
+                  <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor"/></svg>
+                  Escuchar
+                </button>
+              </div>
+
+              <div class="mic-test-inline-bar" id="mic-test-strip">
+                <div class="mic-test-progress-track">
+                  <div class="mic-test-progress-fill" id="mic-test-progress"></div>
+                </div>
+                <span class="mono-val mic-test-status" id="mic-test-status">Prueba de 10 s lista · escuchá tu voz tal como sale en Discord</span>
+              </div>
+            </div>
+
+            <!-- Multi-Engine AI Selector Card -->
+            <div class="card engine-selector-card">
+              <div class="card-header">
+                <div class="card-title-with-icon">
+                  <span class="title-icon sky">
+                    <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5L12 2Z"/></svg>
+                  </span>
+                  <div>
+                    <h3>Cancelación de Ruido por IA</h3>
+                    <p class="card-desc">Los motores inactivos quedan descargados (<strong>0 MB RAM / VRAM</strong>).</p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="engine-options-grid" id="mic-engine-grid">
+                <!-- Populated dynamically by app.js -->
+              </div>
+
+              <!-- Slimmer Ambient Explanation Strip -->
+              <div class="engine-explain-box" id="mic-engine-explain">
+                <div class="explain-top">
+                  <strong id="explain-title">DeepFilterNet 3 — Equilibrado</strong>
+                  <div class="explain-pills">
+                    <span class="spec-pill" id="explain-cpu">CPU ~1.5%</span>
+                    <span class="spec-pill" id="explain-vram">VRAM 0 MB</span>
+                    <span class="spec-pill" id="explain-lat">~25 ms</span>
+                  </div>
+                </div>
+                <p id="explain-desc"></p>
+                <div class="engine-fallback-warn hidden" id="mic-fallback-warn"></div>
+              </div>
+
+              <!-- Engine-specific fine tuning controls -->
+              <div class="engine-subcontrols" id="mic-engine-subcontrols">
+                <div class="slider-control" id="ctrl-nv-mode-wrap">
+                  <div class="slider-head">
+                    <span>Modo NVIDIA RTX</span>
+                  </div>
+                  <select id="mic-nv-mode" class="full-select">
+                    <option value="denoiser">Supresión de Ruido (Teclado, ventiladores, fondo)</option>
+                    <option value="dereverb_denoiser">Supresión de Ruido + Quitar Eco de Habitación</option>
+                    <option value="studio_voice">Studio Voice (Calidad micrófono de estudio)</option>
+                  </select>
+                </div>
+
+                <div class="slider-control" id="ctrl-ai-strength-wrap">
+                  <div class="slider-head">
+                    <span>Intensidad de limpieza</span>
+                    <span class="mono-val val-pill" id="mic-ai-strength-val">95%</span>
+                  </div>
+                  <input type="range" id="mic-ai-strength" min="0" max="100" step="1" value="95" />
+                </div>
+
+                <div class="slider-control" id="ctrl-pf-wrap">
+                  <div class="slider-head">
+                    <span>Post-Filtro extra</span>
+                    <span class="mono-val val-pill" id="mic-pf-val">0.015</span>
+                  </div>
+                  <input type="range" id="mic-pf-slider" min="0" max="0.05" step="0.005" value="0.015" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Dynamics & Smart Gate Grid -->
+            <div class="mic-cards-grid two-cols">
+              <!-- Smart Noise Gate + Silero VAD Card -->
+              <div class="card">
+                <div class="card-header">
+                  <div class="card-title-with-icon">
+                    <span class="title-icon green">
+                      <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                    </span>
+                    <h3>Noise Gate Inteligente</h3>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="mic-gate-toggle" checked />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+                <p class="card-desc">Silencia ruidos lejanos cuando estás callado. La línea blanca del medidor marca el umbral.</p>
+                <div class="slider-control">
+                  <div class="slider-head">
+                    <span>Umbral para abrir</span>
+                    <span class="mono-val val-pill" id="mic-gate-val">-47 dB</span>
+                  </div>
+                  <input type="range" id="mic-gate-slider" min="-65" max="-20" step="1" value="-47" />
+                </div>
+
+                <div class="vad-subbox">
+                  <div class="vad-row">
+                    <div>
+                      <strong>Detector de Voz Humana (Silero VAD)</strong>
+                      <small>Ignora golpes de teclado o mesa (+0.2% CPU · 0 VRAM)</small>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="mic-silero-toggle" checked />
+                      <span class="slider"></span>
+                    </label>
+                  </div>
+                  <div class="slider-control" id="ctrl-vad-sens-wrap">
+                    <div class="slider-head">
+                      <span>Exigencia de voz humana</span>
+                      <span class="mono-val val-pill" id="mic-vad-sens-val">45%</span>
+                    </div>
+                    <input type="range" id="mic-vad-sens" min="15" max="85" step="5" value="45" />
+                  </div>
+                </div>
+              </div>
+
+              <!-- Gain & Leveler Card -->
+              <div class="card">
+                <div class="card-header">
+                  <div class="card-title-with-icon">
+                    <span class="title-icon purple">
+                      <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                    </span>
+                    <h3>Ganancia y Nivelador</h3>
+                  </div>
+                  <label class="switch" title="Activar nivelador automático de volumen">
+                    <input type="checkbox" id="mic-comp-toggle" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+                <p class="card-desc">Ajustá el volumen de tu voz o activá el Nivelador para emparejar cuando hablás suave vs fuerte.</p>
+                <div class="slider-control">
+                  <div class="slider-head">
+                    <span>Boost de Voz</span>
+                    <span class="mono-val val-pill" id="mic-gain-val">+2.0 dB</span>
+                  </div>
+                  <input type="range" id="mic-gain-slider" min="-12" max="12" step="0.5" value="2" />
+                </div>
+                <div class="slider-control">
+                  <div class="slider-head">
+                    <span>Volumen del Monitor (Sidetone)</span>
+                    <span class="mono-val val-pill" id="mic-sidetone-vol-val">85%</span>
+                  </div>
+                  <input type="range" id="mic-sidetone-vol" min="0" max="150" step="5" value="85" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right column: Mic Voice EQ quick selector -->
+          <div class="mic-eq-column card">
+            <div class="card-header">
+              <div class="card-title-with-icon">
+                <span class="title-icon amber">
+                  <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+                </span>
+                <h3>Ecualizador de Voz</h3>
+              </div>
+              <button class="btn-secondary btn-xs" id="btn-mic-open-eq">10 bandas</button>
+            </div>
+            <div class="preset-list compact" id="mic-preset-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: DISPOSITIVOS Y CABLES VIRTUALES -->
+      <section class="tab-panel" id="panel-devices">
+        <div class="devices-layout">
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title-with-icon">
+                <span class="title-icon sky">
+                  <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
+                </span>
+                <div>
+                  <h3>Hardware Principal y Micrófono</h3>
+                  <p class="card-desc">Tu salida física principal, tu micrófono real y el cable virtual para Discord/juegos.</p>
+                </div>
+              </div>
+              <button class="btn-secondary btn-sm btn-with-icon" id="btn-dev-refresh-2">
+                <svg class="svg-icon" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                Detectar dispositivos
+              </button>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label>Auriculares / Salida Física</label>
+                <select id="dev-master"></select>
+              </div>
+              <div class="field">
+                <label>Micrófono Físico de Entrada</label>
+                <select id="dev-mic-in"></select>
+              </div>
+              <div class="field">
+                <label>Salida Virtual de Micrófono</label>
+                <select id="dev-mic-out"></select>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title-with-icon">
+                <span class="title-icon purple">
+                  <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+                </span>
+                <div>
+                  <h3>Buses Virtuales Independientes</h3>
+                  <p class="card-desc">Cada canal con cable virtual propio aplica su EQ independiente en tiempo real.</p>
+                </div>
+              </div>
+              <span class="badge">Multi-EQ · Compatible con anti-cheat</span>
+            </div>
+            <div class="form-grid bus-grid">
+              <div class="field bus-field bus-game">
+                <label><span class="dot c-game"></span> En Juego</label>
+                <select id="dev-bus-game"></select>
+              </div>
+              <div class="field bus-field bus-chat">
+                <label><span class="dot c-chat"></span> Chat (Discord / Voz)</label>
+                <select id="dev-bus-chat"></select>
+              </div>
+              <div class="field bus-field bus-media">
+                <label><span class="dot c-media"></span> Medios (opcional)</label>
+                <select id="dev-bus-media"></select>
+              </div>
+              <div class="field bus-field bus-aux">
+                <label><span class="dot c-aux"></span> Aux (Música)</label>
+                <select id="dev-bus-aux"></select>
+              </div>
+            </div>
+            <div class="devices-footer">
+              <div class="hint-box">
+                <svg class="svg-icon" style="width:14px;height:14px;color:#38bdf8;margin-right:4px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                <span>Para 3 buses simultáneos (Juego + Chat + Aux), usá <code>VB-CABLE</code> y <code>VB-Audio Hi-Fi Cable</code>.</span>
+              </div>
+              <button class="btn-primary" id="btn-save-devices">Aplicar y reiniciar motor</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title-with-icon">
+                <span class="title-icon green">
+                  <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+                </span>
+                <div>
+                  <h3>Cambio Automático (Auto-Fallback)</h3>
+                  <p class="card-desc">Al enchufar tus auris por USB (#1) o desconectar un dispositivo, cambia salida y micrófono solo en ~3 s.</p>
+                </div>
+              </div>
+              <label class="switch" title="Activar cambio automático de salida y micrófono">
+                <input type="checkbox" id="dev-auto-fallback-toggle" checked />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="fallback-grid">
+              <div class="fallback-col">
+                <div class="fallback-col-title"><span class="dot c-master"></span> Prioridad de Salida</div>
+                <div class="fallback-list" id="fallback-priority-list"></div>
+                <div class="fallback-add-row" id="fallback-out-add-row">
+                  <select id="fallback-add-select" class="full-select"></select>
+                  <button class="btn-secondary btn-sm" id="btn-fallback-add">+ Agregar</button>
+                </div>
+              </div>
+
+              <div class="fallback-col">
+                <div class="fallback-col-title"><span class="dot c-mic"></span> Prioridad de Micrófono</div>
+                <div class="fallback-list" id="fallback-mic-list"></div>
+                <div class="fallback-add-row" id="fallback-mic-add-row">
+                  <select id="fallback-mic-add-select" class="full-select"></select>
+                  <button class="btn-secondary btn-sm" id="btn-fallback-mic-add">+ Agregar</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: CONFIGURACIÓN (Sub-pestañas: General | Atajos de teclado) -->
+      <section class="tab-panel" id="panel-settings">
+        <div class="settings-layout">
+          <div class="settings-subnav" role="tablist">
+            <button class="subnav-btn active" data-subtab="general">General</button>
+            <button class="subnav-btn" data-subtab="hotkeys">Atajos de teclado</button>
+          </div>
+
+          <!-- Sub-tab: General -->
+          <div class="settings-subpanel active" id="subpanel-general">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Inicio y Bandeja del Sistema</h3>
+                  <p class="card-desc">Controlá cómo arranca LSDMix en tu PC.</p>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <strong>Iniciar LSDMix con Windows</strong>
+                  <small>Arranca automáticamente al prender la PC sin pedir permisos de administrador.</small>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="set-start-windows" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <strong>Iniciar minimizado en la bandeja</strong>
+                  <small>Abre directo en segundo plano (junto al reloj) sin mostrar la ventana principal.</small>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="set-start-minimized" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Enrutamiento y Comportamiento</h3>
+                  <p class="card-desc">Cómo maneja LSDMix tus aplicaciones de audio en Windows.</p>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <strong>Enrutar aplicaciones automáticamente</strong>
+                  <small>Mueve cada app a su canal asignado (En Juego, Chat, Aux) apenas empieza a sonar.</small>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="set-auto-route" checked />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <strong>Restaurar rutas de audio al salir</strong>
+                  <small>Devuelve tus apps a la salida estándar de Windows cuando cerrás LSDMix por completo.</small>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="set-restore-routes" checked />
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title-with-icon">
+                  <span class="title-icon purple">
+                    <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+                  </span>
+                  <div>
+                    <h3>Apariencia y Tema</h3>
+                    <p class="card-desc">Se aplica al instante en toda la app y también en el menú rápido del tray.</p>
+                  </div>
+                </div>
+              </div>
+              <div class="theme-grid" id="theme-selector-grid">
+                <!-- Populated dynamically by settings.js -->
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="setting-row" style="border:none;background:transparent;padding:0">
+                <div class="setting-info">
+                  <strong>Asistente de configuración inicial</strong>
+                  <small>Volvé a abrir la guía paso a paso (cables virtuales, auriculares, motor IA, Discord y juegos).</small>
+                </div>
+                <button class="btn-secondary btn-sm" id="btn-reopen-wizard">Abrir asistente</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-tab: Atajos de teclado (Hotkeys globales) -->
+          <div class="settings-subpanel" id="subpanel-hotkeys">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Atajos Globales de Teclado</h3>
+                  <p class="card-desc">Controlá el volumen, mute y ChatMix sin salir de tus juegos. Usa <code>RegisterHotKey</code> nativo de Windows (0% CPU · compatible con anti-cheat).</p>
+                </div>
+                <label class="switch" title="Activar o desactivar todos los atajos globales">
+                  <input type="checkbox" id="hk-enabled-toggle" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="hk-top-options">
+                <div class="setting-row compact">
+                  <div class="setting-info">
+                    <strong>Paso de volumen por toque</strong>
+                    <small>Cuánto sube o baja cada canal con su atajo.</small>
+                  </div>
+                  <select id="hk-step-select" class="hk-step-select">
+                    <option value="2">2%</option>
+                    <option value="5" selected>5%</option>
+                    <option value="10">10%</option>
+                  </select>
+                </div>
+
+                <div class="setting-row compact">
+                  <div class="setting-info">
+                    <strong>Beep al silenciar Micrófono</strong>
+                    <small>Tono breve para saber si el mic quedó prendido o muteado.</small>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="hk-beep-toggle" checked />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="hk-groups-grid" id="hk-groups-grid">
+              <!-- Populated dynamically by app.js -->
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- First-Run Friendly 4-Step Setup Wizard Modal -->
+  <div class="wizard-overlay hidden" id="wizard-overlay" role="dialog" aria-modal="true">
+    <div class="wizard-modal">
+      <div class="wizard-header">
+        <div class="brand-cluster">
+          <div class="brand-mark" aria-hidden="true">
+            <img src="/static/assets/lsdmix_icon.svg" alt="" class="brand-logo" />
+          </div>
+          <div>
+            <h2>Bienvenido a LSDMix</h2>
+            <p class="card-desc">Configuración guiada en menos de 5 minutos.</p>
+          </div>
+        </div>
+        <button class="icon-btn" id="wiz-btn-close" title="Cerrar asistente">✕</button>
+      </div>
+
+      <div class="wiz-stepper">
+        <div class="wiz-step-dot active" data-step="1"><span>1</span> Cables</div>
+        <div class="wiz-step-dot" data-step="2"><span>2</span> Audio</div>
+        <div class="wiz-step-dot" data-step="3"><span>3</span> Motor IA</div>
+        <div class="wiz-step-dot" data-step="4"><span>4</span> Discord y Juegos</div>
+      </div>
+
+      <div class="wizard-body">
+        <!-- STEP 1: Virtual Cables -->
+        <div class="wiz-panel active" id="wiz-step-1">
+          <h3>Paso 1 · Cables Virtuales (100% gratis y seguros con anti-cheat)</h3>
+          <p class="card-desc">Los cables virtuales de salida son <strong>solo para poder ecualizar</strong> cada canal por separado. Sin cables extra, el volumen independiente, mute, atajos y ChatMix funcionan igual.</p>
+
+          <div class="wiz-cable-list">
+            <div class="wiz-cable-row">
+              <div>
+                <div class="wiz-cable-head">
+                  <strong>VB-CABLE (Virtual Audio Device)</strong>
+                  <span class="mode-tag vol" id="wiz-st-vbcable">Recomendado</span>
+                </div>
+                <small>Esencial para tener tu micrófono con cancelación de ruido en Discord y programas que usan micrófono.</small>
+              </div>
+              <button class="btn-secondary btn-sm" data-open-url="https://vb-audio.com/Cable/">Descargar VB-CABLE ↗</button>
+            </div>
+
+            <div class="wiz-cable-row">
+              <div>
+                <div class="wiz-cable-head">
+                  <strong>VB-Audio Hi-Fi Cable</strong>
+                  <span class="mode-tag vol" id="wiz-st-hifi">Opcional · EQ</span>
+                </div>
+                <small>Solo para poder ecualizar tus juegos o música. Si ya tenés otros cables virtuales (VB-CABLE A/B o VoiceMeeter), LSDMix los detecta automáticamente.</small>
+              </div>
+              <button class="btn-secondary btn-sm" data-open-url="https://vb-audio.com/Cable/index.htm">Descargar Hi-Fi Cable ↗</button>
+            </div>
+
+            <div class="wiz-cable-row hidden" id="wiz-steam-row">
+              <div>
+                <div class="wiz-cable-head">
+                  <strong>¿Aprovechar también los canales virtuales de Steam?</strong>
+                  <span class="mode-tag dsp" id="wiz-st-steam">Detectado</span>
+                </div>
+                <small>Es <strong>solo para sumar más canales con ecualizador simultáneo</strong> (En Juego + Chat + Aux). <strong>Aviso:</strong> si usás <em>Steam Remote Play</em> (stremear a una tele/celular) puede interferir, y si desinstalás Steam esos canales desaparecen.</small>
+              </div>
+              <label class="switch" title="Usar Steam Streaming como canales virtuales extra para EQ">
+                <input type="checkbox" id="wiz-use-steam" />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <details class="wiz-steam-guide hidden" id="wiz-steam-guide">
+              <summary>¿Querés 3 canales con EQ simultáneos gratis? Cómo activar los de Steam (opcional)</summary>
+              <ol class="wiz-guide-steps">
+                <li>Abrí <strong>Steam → Parámetros → Remote Play</strong> y activá <em>Remote Play</em>.</li>
+                <li>Conectá una sola vez la app gratis <strong>Steam Link</strong> desde tu celular (al conectar, Windows instala los drivers firmados <code>Steam Streaming Speakers</code> y <code>Microphone</code> y quedan para siempre; después podés desactivar Remote Play).</li>
+                <li>Tocá <strong>↻ Ya los instalé · Re-escanear</strong> acá abajo para activarlos en LSDMix.</li>
+              </ol>
+              <small>Nota: si usás Steam Remote Play seguido para jugar desde la tele o el celular, omití este paso — con <code>VB-CABLE</code> + <code>Hi-Fi Cable</code> ya tenés todo funcionando.</small>
+            </details>
+          </div>
+
+          <div class="wiz-tip-row">
+            <span class="card-desc">Al descargar el <code>.zip</code>, descomprimilo, ejecutá <code>VBCABLE_Setup_x64.exe</code> como administrador y tocá Re-escanear.</span>
+            <button class="btn-secondary btn-sm" id="wiz-btn-rescan">↻ Ya los instalé · Re-escanear</button>
+          </div>
+        </div>
+
+        <!-- STEP 2: Physical Headset & Mic -->
+        <div class="wiz-panel" id="wiz-step-2">
+          <h3>Paso 2 · Elegí tus Auriculares y tu Micrófono</h3>
+          <p class="card-desc">Solo seleccioná tus dispositivos físicos. LSDMix conecta los cables virtuales automáticamente.</p>
+
+          <div class="wiz-form-two">
+            <div class="field">
+              <label>¿Por dónde escuchás? (Auriculares / Parlantes)</label>
+              <select id="wiz-sel-master"></select>
+            </div>
+            <div class="field">
+              <label>¿Cuál es tu micrófono físico?</label>
+              <select id="wiz-sel-mic"></select>
+            </div>
+          </div>
+
+          <div class="wiz-summary-box">
+            <strong>Asignación automática detectada:</strong>
+            <div class="wiz-summary-grid" id="wiz-auto-summary"></div>
+          </div>
+        </div>
+
+        <!-- STEP 3: AI Denoise Engine -->
+        <div class="wiz-panel" id="wiz-step-3">
+          <h3>Paso 3 · Elegí el motor de cancelación de ruido según tu PC</h3>
+          <p class="card-desc">Podés cambiar de motor en cualquier momento en 1 segundo. Los que no uses consumen <strong>0 MB</strong>.</p>
+
+          <div class="wiz-engine-grid" id="wiz-engine-grid"></div>
+
+          <div class="wiz-rtx-card" id="wiz-rtx-sdk-hint">
+            <div class="wiz-rtx-info">
+              <div class="wiz-cable-head">
+                <strong>¿Qué motor me conviene según mi placa de video?</strong>
+                <span class="mode-tag vol" id="wiz-st-rtx-sdk">Solo para RTX</span>
+              </div>
+              <ul class="wiz-bullets">
+                <li><strong>¿Tenés placa AMD, Intel o NVIDIA GTX?</strong> Usá <code>DPDFNet 48k</code> (máxima limpieza) o <code>DeepFilterNet 3</code> (más natural). Ya vienen incluidos, usan <strong>0 MB de VRAM</strong> y <strong>no necesitás descargar nada extra</strong>.</li>
+                <li><strong>¿Tenés GeForce RTX (serie 20, 30, 40 o 50)?</strong> Podés usar <code>NVIDIA RTX</code> instalando el paquete gratuito <em>NVIDIA Audio Effects SDK</em> (en la web elegí el instalador de tu serie: 20xx / 30xx / 40xx / 50xx). <strong>Solamente es necesario para ese motor.</strong></li>
+              </ul>
+            </div>
+            <div class="wiz-rtx-actions">
+              <button class="btn-secondary btn-sm" data-open-url="https://www.nvidia.com/en-us/geforce/broadcasting/broadcast-sdk/resources/">Descargar SDK NVIDIA ↗</button>
+              <button class="btn-ghost btn-sm" id="wiz-btn-rescan-rtx">↻ Re-escanear</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- STEP 4: Discord & In-Game Voice Chat -->
+        <div class="wiz-panel" id="wiz-step-4">
+          <h3>Paso 4 · Último toque en Discord y Juegos con Chat de Voz</h3>
+          <p class="card-desc">Para que tus amigos escuchen tu voz limpia (con IA + Noise Gate + EQ), elegí estos dispositivos:</p>
+
+          <div class="wiz-guide-grid">
+            <div class="wiz-guide-card">
+              <h4>En Discord (Ajustes → Voz y Video)</h4>
+              <div class="wiz-kv">
+                <span>Dispositivo de entrada (Micrófono):</span>
+                <code id="wiz-discord-mic">CABLE Output (VB-Audio Virtual Cable)</code>
+              </div>
+              <div class="wiz-kv">
+                <span>Dispositivo de salida (Parlantes):</span>
+                <code id="wiz-discord-spk">Hi-Fi Cable Input (VB-Audio Hi-Fi Cable)</code>
+              </div>
+              <small>Consejo: desactivá la supresión de ruido (Krisp) dentro de Discord para no filtrar dos veces tu voz.</small>
+            </div>
+
+            <div class="wiz-guide-card">
+              <h4>En Juegos con Chat de Voz (Valorant, CS2, LoL, Fortnite, CoD...)</h4>
+              <div class="wiz-kv">
+                <span>Micrófono dentro del juego:</span>
+                <code id="wiz-games-mic">CABLE Output (VB-Audio Virtual Cable)</code>
+              </div>
+              <small><strong>Atajo recomendado:</strong> si ponés <code>CABLE Output</code> como <strong>Micrófono predeterminado en Windows</strong>, todos los juegos van a usar tu voz limpia automáticamente sin tener que cambiarlo juego por juego.</small>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="wizard-footer">
+        <button class="btn-ghost" id="wiz-btn-prev">← Anterior</button>
+        <div style="flex:1"></div>
+        <button class="btn-primary" id="wiz-btn-next">Siguiente →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div class="toast hidden" id="toast"></div>
+
+  <script type="module" src="/static/js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,219 @@
+"""LSDMix application entrypoint: FastAPI server + Rust DSP daemon + Tray + Ephemeral UI."""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+from ctypes import wintypes
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import uvicorn
+
+from lsdmix.flyout_window import QuickVolumeFlyout
+from lsdmix.server import create_app
+from lsdmix.service import LSDMixService
+from lsdmix.tray import LSDMixTray, export_app_ico
+from lsdmix.paths import get_app_root, get_ui_launch_cmd
+from lsdmix.ui_window import WINDOW_TITLE
+
+HOST = "127.0.0.1"
+PORT = 18820
+
+
+def _ensure_stdio_for_pythonw() -> None:
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    try:
+        log_dir = get_app_root() / "data"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_file = open(log_dir / "lsdmix.log", "a", encoding="utf-8", buffering=1)
+    except Exception:
+        log_file = open(os.devnull, "w", encoding="utf-8")
+    if sys.stdout is None:
+        sys.stdout = log_file  # type: ignore[assignment]
+    if sys.stderr is None:
+        sys.stderr = log_file  # type: ignore[assignment]
+
+
+_ensure_stdio_for_pythonw()
+
+
+def _focus_existing_ui_window() -> bool:
+    if sys.platform != "win32":
+        return False
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.FindWindowW.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR)
+        user32.FindWindowW.restype = wintypes.HWND
+        hwnd = user32.FindWindowW(None, WINDOW_TITLE)
+        if not hwnd:
+            return False
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        user32.SetForegroundWindow(hwnd)
+        return True
+    except Exception:
+        return False
+
+
+def _is_port_in_use(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.3)
+        return s.connect_ex((host, port)) == 0
+
+
+def _wait_for_server(url: str, timeout: float = 8.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"{url}/api/health", timeout=0.6) as resp:
+                if resp.status == 200:
+                    return True
+        except Exception:
+            time.sleep(0.15)
+    return False
+
+
+def _acquire_single_instance_mutex() -> Any:
+    if sys.platform != "win32":
+        return True
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    handle = kernel32.CreateMutexW(None, False, "Local\\LSDMix_SingleInstance_Mutex_v1")
+    if not handle:
+        return None
+    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+        kernel32.CloseHandle(handle)
+        return None
+    return handle
+
+
+class LSDMixApplication:
+    def __init__(self, host: str = HOST, port: int = PORT, open_ui: bool = True) -> None:
+        self.host = host
+        self.port = port
+        self.url = f"http://{host}:{port}"
+        self.open_ui_on_start = open_ui
+        self.service = LSDMixService()
+        self.app = create_app(self.service, on_open_main=self.open_window)
+        self._ui_proc: subprocess.Popen[Any] | None = None
+        self._flyout = QuickVolumeFlyout(service=self.service, on_open_main=self.open_window)
+        self._ui_lock = threading.Lock()
+        self._uvicorn_server: uvicorn.Server | None = None
+        self._tray: LSDMixTray | None = None
+
+    def open_window(self) -> None:
+        with self._ui_lock:
+            if _focus_existing_ui_window():
+                return
+            if self._ui_proc is not None and self._ui_proc.poll() is None:
+                return
+            creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+            self._ui_proc = subprocess.Popen(
+                get_ui_launch_cmd(self.url),
+                cwd=str(get_app_root()),
+                creationflags=creationflags,
+            )
+
+    def toggle_flyout(self) -> None:
+        self._flyout.toggle()
+
+    def quit(self) -> None:
+        self._flyout.stop()
+        with self._ui_lock:
+            if self._ui_proc is not None and self._ui_proc.poll() is None:
+                try:
+                    self._ui_proc.terminate()
+                except Exception:
+                    pass
+            self._ui_proc = None
+        if self._uvicorn_server is not None:
+            self._uvicorn_server.should_exit = True
+        self.service.stop()
+        if self._tray is not None:
+            self._tray.stop()
+
+    def run(self) -> int:
+        # Single-instance guard via Win32 Named Mutex + port check
+        mutex = _acquire_single_instance_mutex()
+        if mutex is None or _is_port_in_use(self.host, self.port):
+            if self.open_ui_on_start and not _focus_existing_ui_window():
+                creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+                subprocess.Popen(
+                    get_ui_launch_cmd(self.url),
+                    cwd=str(get_app_root()),
+                    creationflags=creationflags,
+                )
+            return 0
+        self._mutex_handle = mutex
+
+        ico_path = get_app_root() / "app.ico"
+        if not ico_path.exists():
+            try:
+                export_app_ico(ico_path)
+            except Exception:
+                pass
+
+        self.service.start()
+        self._flyout.start()
+
+        uv_cfg = uvicorn.Config(
+            self.app,
+            host=self.host,
+            port=self.port,
+            log_level="warning",
+            log_config=None,
+            access_log=False,
+        )
+        self._uvicorn_server = uvicorn.Server(uv_cfg)
+        srv_thread = threading.Thread(target=self._uvicorn_server.run, daemon=True)
+        srv_thread.start()
+
+        should_open_ui = self.open_ui_on_start and not bool(
+            self.service.store.state.get("settings", {}).get("start_minimized", False)
+        )
+        if should_open_ui:
+            threading.Thread(
+                target=lambda: (_wait_for_server(self.url) and self.open_window()),
+                daemon=True,
+            ).start()
+
+        self._tray = LSDMixTray(
+            service=self.service,
+            on_open=self.open_window,
+            on_quit=self.quit,
+            on_toggle_flyout=self.toggle_flyout,
+        )
+        try:
+            self._tray.run()
+        except KeyboardInterrupt:
+            self.quit()
+        return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="LSDMix — Clean Multi-Bus Audio Mixer & DSP")
+    parser.add_argument("--minimized", action="store_true", help="Start directly in system tray")
+    parser.add_argument("--port", type=int, default=PORT, help="Local API port (default 18820)")
+    parser.add_argument("--ui", type=str, default="", help="Internal: launch ephemeral UI window for URL")
+    args = parser.parse_args(argv)
+
+    if args.ui:
+        from lsdmix.ui_window import main as ui_main
+
+        return ui_main([args.ui])
+
+    app = LSDMixApplication(host=HOST, port=args.port, open_ui=not args.minimized)
+    return app.run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

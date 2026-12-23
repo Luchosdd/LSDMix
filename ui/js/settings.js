@@ -1,0 +1,258 @@
+/* Tab 5: Settings (General + Global Hotkeys Sub-Tabs) */
+
+import { HOTKEY_GROUPS, THEME_CATALOG } from "./constants.js";
+import { api, esc, showToast, state } from "./state.js";
+
+export function applyTheme(themeId) {
+  const id = themeId || "obsidian";
+  if (id === "obsidian") {
+    document.documentElement.removeAttribute("data-theme");
+  } else {
+    document.documentElement.setAttribute("data-theme", id);
+  }
+}
+
+function renderThemeSelector(activeTheme) {
+  const grid = document.getElementById("theme-selector-grid");
+  if (!grid) return;
+  grid.innerHTML = "";
+
+  for (const t of THEME_CATALOG) {
+    const btn = document.createElement("button");
+    btn.className = `theme-card ${activeTheme === t.id ? "selected" : ""}`;
+    btn.innerHTML = `
+      <div class="theme-swatches">
+        ${t.swatches.map((c) => `<span class="theme-swatch" style="background:${c}"></span>`).join("")}
+      </div>
+      <div>
+        <div class="theme-card-name">${esc(t.name)}</div>
+        <div class="theme-card-sub">${esc(t.sub)}</div>
+      </div>
+    `;
+    btn.addEventListener("click", async () => {
+      applyTheme(t.id);
+      state.snapshot = await api("POST", "/api/settings", { theme: t.id });
+      renderThemeSelector(t.id);
+      showToast(`Tema aplicado: ${t.name}`);
+    });
+    grid.appendChild(btn);
+  }
+}
+
+let recordingHotkeyAction = null;
+
+export function cancelHotkeyRecording() {
+  recordingHotkeyAction = null;
+}
+
+function keyEventToCombo(ev) {
+  if (["Control", "Shift", "Alt", "Meta"].includes(ev.key)) return null;
+
+  const parts = [];
+  if (ev.ctrlKey) parts.push("Ctrl");
+  if (ev.altKey) parts.push("Alt");
+  if (ev.shiftKey) parts.push("Shift");
+
+  let keyName = null;
+  const code = ev.code || "";
+  if (code.startsWith("Key") && code.length === 4) {
+    keyName = code.slice(3).toUpperCase();
+  } else if (code.startsWith("Digit") && code.length === 6) {
+    keyName = code.slice(5);
+  } else if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) {
+    keyName = code;
+  } else if (code.startsWith("Numpad")) {
+    const sub = code.slice(6);
+    if (/^[0-9]$/.test(sub)) keyName = `Numpad${sub}`;
+    else if (sub === "Add") keyName = "NumpadAdd";
+    else if (sub === "Subtract") keyName = "NumpadSub";
+    else if (sub === "Multiply") keyName = "NumpadMul";
+    else if (sub === "Divide") keyName = "NumpadDiv";
+  } else {
+    const special = {
+      ArrowUp: "Up",
+      ArrowDown: "Down",
+      ArrowLeft: "Left",
+      ArrowRight: "Right",
+      Space: "Space",
+      Enter: "Enter",
+      Tab: "Tab",
+      Backspace: "Backspace",
+      Insert: "Insert",
+      Delete: "Delete",
+      Home: "Home",
+      End: "End",
+      PageUp: "PageUp",
+      PageDown: "PageDown",
+      Equal: "Plus",
+      Minus: "Minus",
+      Comma: ",",
+      Period: ".",
+    };
+    keyName = special[code] || null;
+  }
+
+  if (!keyName) return null;
+  const standaloneOk = /^F([1-9]|1[0-9]|2[0-4])$/.test(keyName) || keyName.startsWith("Numpad");
+  if (!parts.length && !standaloneOk) return null;
+
+  parts.push(keyName);
+  return parts.join("+");
+}
+
+export function renderHotkeysSubtab() {
+  if (!state.snapshot) return;
+  const hk = state.snapshot.hotkeys || { enabled: false, volume_step: 5, mic_mute_beep: true, bindings: {} };
+  const conflicts = state.snapshot.hotkey_conflicts || {};
+
+  document.getElementById("hk-enabled-toggle").checked = Boolean(hk.enabled);
+  document.getElementById("hk-beep-toggle").checked = hk.mic_mute_beep !== false;
+  const stepSel = document.getElementById("hk-step-select");
+  if (stepSel && document.activeElement !== stepSel) {
+    stepSel.value = String(hk.volume_step || 5);
+  }
+
+  const grid = document.getElementById("hk-groups-grid");
+  if (!grid) return;
+  grid.classList.toggle("disabled-state", !hk.enabled);
+  grid.innerHTML = "";
+
+  const bindings = hk.bindings || {};
+
+  for (const grp of HOTKEY_GROUPS) {
+    const card = document.createElement("div");
+    card.className = "hk-group-card";
+    card.innerHTML = `<div class="hk-group-title"><span class="dot ${grp.dotClass}"></span>${esc(grp.title)}</div>`;
+
+    for (const item of grp.items) {
+      const curCombo = bindings[item.id] || "";
+      const conflictMsg = conflicts[item.id] || "";
+      const isRec = recordingHotkeyAction === item.id;
+
+      const row = document.createElement("div");
+      row.className = "hk-row";
+      const btnClass = isRec
+        ? "hk-bind-btn recording"
+        : conflictMsg
+        ? "hk-bind-btn conflict"
+        : curCombo
+        ? "hk-bind-btn has-key"
+        : "hk-bind-btn";
+      const btnText = isRec ? "Presioná teclas..." : curCombo || "Sin asignar";
+
+      row.innerHTML = `
+        <span class="hk-label">${esc(item.label)}</span>
+        <div class="hk-bind-wrap">
+          <button class="${btnClass}" data-action="${item.id}" title="Hacé clic y presioná tu combinación (Esc para cancelar)">${esc(btnText)}</button>
+          <button class="hk-clear-btn ${curCombo ? "" : "hidden"}" data-clear="${item.id}" title="Quitar atajo">✕</button>
+        </div>
+      `;
+
+      row.querySelector(".hk-bind-btn").addEventListener("click", () => {
+        recordingHotkeyAction = recordingHotkeyAction === item.id ? null : item.id;
+        renderHotkeysSubtab();
+      });
+
+      row.querySelector(".hk-clear-btn").addEventListener("click", async () => {
+        const next = { ...(state.snapshot?.hotkeys?.bindings || {}) };
+        delete next[item.id];
+        recordingHotkeyAction = null;
+        state.snapshot = await api("POST", "/api/hotkeys", { bindings: next });
+        renderHotkeysSubtab();
+        showToast(`Atajo quitado (${item.label})`);
+      });
+
+      card.appendChild(row);
+      if (conflictMsg) {
+        const err = document.createElement("div");
+        err.className = "hk-conflict-msg";
+        err.textContent = conflictMsg;
+        card.appendChild(err);
+      }
+    }
+    grid.appendChild(card);
+  }
+}
+
+export function renderSettingsTab() {
+  if (!state.snapshot) return;
+  const st = state.snapshot.settings || {};
+  const theme = st.theme || "obsidian";
+  applyTheme(theme);
+  renderThemeSelector(theme);
+  document.getElementById("set-start-windows").checked = Boolean(st.start_with_windows);
+  document.getElementById("set-start-minimized").checked = Boolean(st.start_minimized);
+  document.getElementById("set-auto-route").checked = st.auto_route_apps !== false;
+  document.getElementById("set-restore-routes").checked = st.restore_routes_on_exit !== false;
+  renderHotkeysSubtab();
+}
+
+export function bindSettingsEvents(onSwitchTab) {
+  document.getElementById("btn-open-settings").addEventListener("click", () => {
+    recordingHotkeyAction = null;
+    onSwitchTab(state.activeTab === "settings" ? "mixer" : "settings");
+  });
+
+  document.querySelectorAll(".subnav-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      recordingHotkeyAction = null;
+      const target = btn.dataset.subtab;
+      document.querySelectorAll(".subnav-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      document.getElementById("subpanel-general").classList.toggle("active", target === "general");
+      document.getElementById("subpanel-hotkeys").classList.toggle("active", target === "hotkeys");
+      if (target === "hotkeys") renderHotkeysSubtab();
+    });
+  });
+
+  document.getElementById("hk-enabled-toggle").addEventListener("change", async (ev) => {
+    const on = ev.target.checked;
+    state.snapshot = await api("POST", "/api/hotkeys", { enabled: on });
+    renderHotkeysSubtab();
+    showToast(on ? "Atajos globales activados" : "Atajos globales desactivados");
+  });
+
+  document.getElementById("hk-step-select").addEventListener("change", async (ev) => {
+    state.snapshot = await api("POST", "/api/hotkeys", { volume_step: Number(ev.target.value) });
+    renderHotkeysSubtab();
+    showToast(`Paso de volumen → ${ev.target.value}%`);
+  });
+
+  document.getElementById("hk-beep-toggle").addEventListener("change", async (ev) => {
+    state.snapshot = await api("POST", "/api/hotkeys", { mic_mute_beep: ev.target.checked });
+    renderHotkeysSubtab();
+  });
+
+  window.addEventListener("keydown", async (ev) => {
+    if (!recordingHotkeyAction) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (ev.key === "Escape") {
+      recordingHotkeyAction = null;
+      renderHotkeysSubtab();
+      return;
+    }
+    const combo = keyEventToCombo(ev);
+    if (!combo) return;
+
+    const actionId = recordingHotkeyAction;
+    recordingHotkeyAction = null;
+    const next = { ...(state.snapshot?.hotkeys?.bindings || {}) };
+    next[actionId] = combo;
+    state.snapshot = await api("POST", "/api/hotkeys", { bindings: next });
+    renderHotkeysSubtab();
+    showToast(`Atajo guardado: ${combo}`);
+  });
+
+  const bindSettingToggle = (elId, key, labelOn, labelOff) => {
+    document.getElementById(elId).addEventListener("change", async (ev) => {
+      const val = ev.target.checked;
+      state.snapshot = await api("POST", "/api/settings", { [key]: val });
+      renderSettingsTab();
+      showToast(val ? labelOn : labelOff);
+    });
+  };
+  bindSettingToggle("set-start-windows", "start_with_windows", "LSDMix se iniciará con Windows", "Inicio con Windows desactivado");
+  bindSettingToggle("set-start-minimized", "start_minimized", "LSDMix arrancará minimizado en la bandeja", "LSDMix abrirá la ventana al iniciar");
+  bindSettingToggle("set-auto-route", "auto_route_apps", "Enrutamiento automático activado", "Enrutamiento automático desactivado");
+  bindSettingToggle("set-restore-routes", "restore_routes_on_exit", "Las rutas se restaurarán al salir", "Se mantendrán las rutas al salir");
+}

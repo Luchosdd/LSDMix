@@ -1,0 +1,725 @@
+"""LSDMix core background service: supervises lsdmix-engine, app routing, and hotplug fallback."""
+
+from __future__ import annotations
+
+import math
+import threading
+import time
+from typing import Any, Callable
+
+from lsdmix.app_router import WindowsAppRouter
+from lsdmix.autostart import is_autostart_enabled, set_autostart
+from lsdmix.config import CHANNELS, OUTPUT_CHANNELS, ConfigStore
+from lsdmix.hotkeys import GlobalHotkeyManager, play_mic_beep
+from lsdmix.engine_client import (
+    DEFAULT_ENGINE_BIN,
+    LSDMixEngineClient,
+    list_audio_devices,
+    preset_to_engine_eq,
+    probe_engine_capabilities,
+)
+from lsdmix.sessions import list_audio_sessions
+
+
+def db_to_linear(db: float) -> float:
+    return float(math.pow(10.0, max(-24.0, min(14.0, db)) / 20.0))
+
+
+def _chatmix_multipliers(balance: float) -> tuple[float, float]:
+    b = max(-1.0, min(1.0, float(balance)))
+    if b < 0.0:
+        return 1.0, max(0.0, 1.0 + b)
+    if b > 0.0:
+        return max(0.0, 1.0 - b), 1.0
+    return 1.0, 1.0
+
+
+class LSDMixService:
+    """Thread-safe controller coordinating the Rust DSP engine, presets, and per-app routing."""
+
+    def __init__(self, store: ConfigStore | None = None) -> None:
+        self.store = store or ConfigStore()
+        self._lock = threading.RLock()
+        self._engine: LSDMixEngineClient | None = None
+        self._router = WindowsAppRouter()
+        self._stop_event = threading.Event()
+        self._monitor_thread: threading.Thread | None = None
+        self._devices_cache: list[dict[str, Any]] = []
+        self._last_seen_render_ids: set[str] = set()
+        self._last_seen_capture_ids: set[str] = set()
+        self._sessions_cache: list[dict[str, Any]] = []
+        self._engine_capabilities: dict[str, Any] = {}
+        self._routed_originals: dict[int, str | None] = {}
+        self._engine_running: bool = False
+        self._last_error: str | None = None
+        self._telemetry_listeners: list[Callable[[dict[str, Any]], None]] = []
+        self._hotkeys = GlobalHotkeyManager(on_action=self._handle_hotkey_action)
+
+    def add_telemetry_listener(self, cb: Callable[[dict[str, Any]], None]) -> None:
+        with self._lock:
+            self._telemetry_listeners.append(cb)
+
+    def remove_telemetry_listener(self, cb: Callable[[dict[str, Any]], None]) -> None:
+        with self._lock:
+            self._telemetry_listeners = [c for c in self._telemetry_listeners if c is not cb]
+
+    def refresh_devices(self) -> list[dict[str, Any]]:
+        try:
+            devs = list_audio_devices(DEFAULT_ENGINE_BIN)
+        except Exception as exc:
+            self._last_error = f"Error enumerando dispositivos: {exc}"
+            return self._devices_cache
+        caps = probe_engine_capabilities(
+            DEFAULT_ENGINE_BIN,
+            self.store.state.get("mic_dsp", {}).get("nvidia_dll_path"),
+        )
+        with self._lock:
+            self._devices_cache = devs
+            self._last_seen_render_ids = {d["id"] for d in devs if d.get("direction") == "render"}
+            self._last_seen_capture_ids = {d["id"] for d in devs if d.get("direction") == "capture"}
+            self._remember_device_names_locked(devs)
+            self._engine_capabilities = caps
+            self.store.ensure_device_defaults(devs)
+        return devs
+
+    def _build_mic_dsp_payload(self) -> dict[str, Any]:
+        st = self.store.state
+        mic_ch = st["mixer"]["channels"]["mic"]
+        mic_dsp = st["mic_dsp"]
+        preset = self.store.get_preset_by_id(mic_ch["active_preset_id"], "mic")
+        linear_gain = float(mic_ch["volume"]) * db_to_linear(float(mic_dsp.get("gain_db", 0.0)))
+        engine_name = str(mic_dsp.get("engine") or ("deepfilternet3" if mic_dsp.get("ai_denoise_enabled", True) else "none"))
+        ai_enabled = engine_name != "none"
+        return {
+            "bypass_all": bool(mic_dsp.get("bypass_all", False)),
+            "engine": engine_name,
+            "nvidia_mode": str(mic_dsp.get("nvidia_mode", "denoiser")),
+            "nvidia_dll_path": mic_dsp.get("nvidia_dll_path") or None,
+            "ai_denoise_enabled": ai_enabled,
+            "ai_strength": float(mic_dsp.get("ai_strength", 0.95)),
+            "post_filter_beta": float(mic_dsp.get("post_filter_beta", 0.015)),
+            "gate_enabled": bool(mic_dsp.get("gate_enabled", True)),
+            "silero_vad_enabled": bool(mic_dsp.get("silero_vad_enabled", True)),
+            "vad_sensitivity": float(mic_dsp.get("vad_sensitivity", 0.45)),
+            "gate_threshold_db": float(mic_dsp.get("gate_threshold_db", -47.0)),
+            "compressor_enabled": bool(mic_dsp.get("compressor_enabled", False)),
+            "volume": min(4.0, max(0.0, linear_gain)),
+            "muted": bool(mic_ch.get("muted", False)),
+            "eq_preset": preset_to_engine_eq(preset),
+        }
+
+    def _build_engine_config(self) -> dict[str, Any]:
+        st = self.store.state
+        dev_cfg = st["devices"]
+        mixer = st["mixer"]
+        bus_devs = dev_cfg.get("bus_devices", {})
+        master_dev = dev_cfg.get("master_output_device", "")
+
+        buses: list[dict[str, Any]] = []
+        seen_vdevs: set[str] = set()
+        for ch in OUTPUT_CHANNELS:
+            vdev = bus_devs.get(ch, "")
+            if not vdev or vdev == master_dev or vdev in seen_vdevs:
+                continue
+            seen_vdevs.add(vdev)
+            ch_cfg = mixer["channels"][ch]
+            preset = self.store.get_preset_by_id(ch_cfg["active_preset_id"], ch)
+            buses.append(
+                {
+                    "id": ch,
+                    "virtual_device": vdev,
+                    "volume": float(ch_cfg["volume"]),
+                    "muted": bool(ch_cfg["muted"]),
+                    "preset": preset_to_engine_eq(preset),
+                }
+            )
+
+        mic_dsp = st["mic_dsp"]
+        mic_source = dev_cfg.get("mic_source_device", "")
+        vmic_render = dev_cfg.get("mic_virtual_render_device", "")
+
+        mic_cfg = None
+        if mic_dsp.get("enabled", True) and mic_source:
+            mic_cfg = {
+                "enabled": True,
+                "source_device": mic_source,
+                "virtual_mic_render_device": vmic_render if vmic_render and vmic_render != master_dev else None,
+                "sidetone_enabled": bool(mic_dsp.get("sidetone_enabled", False)),
+                "sidetone_volume": float(mic_dsp.get("sidetone_volume", 0.85)),
+                "dsp": self._build_mic_dsp_payload(),
+            }
+
+        return {
+            "master_output_device": master_dev,
+            "master_volume": float(mixer.get("master_volume", 1.0)),
+            "master_muted": bool(mixer.get("master_muted", False)),
+            "chatmix_balance": float(mixer.get("chatmix_balance", 0.0)),
+            "buses": buses,
+            "mic": mic_cfg,
+        }
+
+    def start(self) -> None:
+        self.refresh_devices()
+        self.restart_engine()
+        hk = self.store.state.get("hotkeys", {})
+        self._hotkeys.start(bool(hk.get("enabled", False)), dict(hk.get("bindings", {})))
+        self._stop_event.clear()
+        self._monitor_thread = threading.Thread(
+            target=self._background_monitor_loop, name="LSDMixMonitor", daemon=True
+        )
+        self._monitor_thread.start()
+
+    def restart_engine(self) -> None:
+        with self._lock:
+            if self._engine is not None:
+                self._engine.stop()
+                self._engine = None
+            self._engine_running = False
+            self._last_error = None
+
+            cfg = self._build_engine_config()
+            if not cfg["master_output_device"] or (not cfg["buses"] and not cfg["mic"]):
+                return
+
+            client = LSDMixEngineClient(
+                config=cfg,
+                engine_bin=DEFAULT_ENGINE_BIN,
+                on_telemetry=self._on_engine_telemetry,
+            )
+            try:
+                client.start(timeout=12.0)
+                self._engine = client
+                self._engine_running = True
+            except Exception as exc:
+                self._last_error = str(exc)
+                self._engine_running = False
+
+    def _emit_event(self, payload: dict[str, Any]) -> None:
+        listeners = list(self._telemetry_listeners)
+        for cb in listeners:
+            try:
+                cb(payload)
+            except Exception:
+                pass
+
+    def _on_engine_telemetry(self, tel: dict[str, Any]) -> None:
+        if not self._telemetry_listeners:
+            return
+        self._emit_event({"type": "telemetry", "data": tel})
+
+    def _fetch_sessions(self) -> list[dict[str, Any]]:
+        eng = self._engine
+        if eng is not None and self._engine_running:
+            return eng.request_sessions(timeout=1.5)
+        return list_audio_sessions(DEFAULT_ENGINE_BIN)
+
+    def _background_monitor_loop(self) -> None:
+        tick = 0
+        while not self._stop_event.is_set():
+            try:
+                sessions = self._fetch_sessions()
+                with self._lock:
+                    self._sessions_cache = sessions
+                    self._sync_app_routing_locked(sessions)
+
+                # Every ~3 seconds, poll connected hardware (always updates UI; auto-switches when enabled)
+                if tick % 2 == 0:
+                    self._check_hardware_fallback()
+            except Exception:
+                pass
+            tick += 1
+            self._stop_event.wait(1.5)
+
+    def _remember_device_names_locked(self, devs: list[dict[str, Any]]) -> bool:
+        name_map: dict[str, str] = self.store.state.setdefault("device_names", {})
+        updated = False
+        for d in devs:
+            did = d.get("id")
+            dname = d.get("name")
+            if did and dname and name_map.get(did) != dname:
+                name_map[did] = dname
+                updated = True
+        return updated
+
+    def _fetch_devices(self) -> list[dict[str, Any]]:
+        eng = self._engine
+        if eng is not None and self._engine_running:
+            res = eng.request_devices(timeout=1.5)
+            if res is not None:
+                return res
+        return list_audio_devices(DEFAULT_ENGINE_BIN)
+
+    def _check_hardware_fallback(self) -> None:
+        try:
+            devs = self._fetch_devices()
+        except Exception:
+            return
+        render_ids = {d["id"] for d in devs if d.get("direction") == "render"}
+        capture_ids = {d["id"] for d in devs if d.get("direction") == "capture"}
+        notify_snap: dict[str, Any] | None = None
+        with self._lock:
+            prev_r = self._last_seen_render_ids
+            prev_c = self._last_seen_capture_ids
+            topology_changed = bool(prev_r or prev_c) and (render_ids != prev_r or capture_ids != prev_c)
+            new_renders = render_ids - prev_r if prev_r else set()
+            new_captures = capture_ids - prev_c if prev_c else set()
+            self._devices_cache = devs
+            self._last_seen_render_ids = render_ids
+            self._last_seen_capture_ids = capture_ids
+            names_updated = self._remember_device_names_locked(devs)
+
+            changed = False
+            if self.store.state["settings"].get("auto_fallback", True):
+                def _pick_switch(
+                    cur_id: str, fallbacks: list[str], live_ids: set[str], newly_added: set[str]
+                ) -> str | None:
+                    if not fallbacks:
+                        return None
+                    preferred = next((fid for fid in fallbacks if fid in live_ids), None)
+                    if not preferred or preferred == cur_id:
+                        return None
+                    cur_missing = cur_id not in live_ids
+                    cur_rank = fallbacks.index(cur_id) if cur_id in fallbacks else len(fallbacks)
+                    pref_rank = fallbacks.index(preferred)
+                    higher_reconnected = (preferred in newly_added) and (pref_rank < cur_rank)
+                    return preferred if (cur_missing or higher_reconnected) else None
+
+                dev_cfg = self.store.state["devices"]
+                next_master = _pick_switch(
+                    dev_cfg.get("master_output_device", ""),
+                    list(dev_cfg.get("fallback_output_devices", [])),
+                    render_ids,
+                    new_renders,
+                )
+                if next_master:
+                    dev_cfg["master_output_device"] = next_master
+                    changed = True
+
+                next_mic = _pick_switch(
+                    dev_cfg.get("mic_source_device", ""),
+                    list(dev_cfg.get("fallback_mic_devices", [])),
+                    capture_ids,
+                    new_captures,
+                )
+                if next_mic:
+                    dev_cfg["mic_source_device"] = next_mic
+                    changed = True
+
+            if changed:
+                self.store.save()
+                self.restart_engine()
+                notify_snap = self.get_snapshot()
+            elif topology_changed or names_updated:
+                if names_updated:
+                    self.store.save()
+                notify_snap = self.get_snapshot()
+
+        if notify_snap is not None:
+            self._emit_event({"type": "state", "data": notify_snap})
+
+    def _sync_app_routing_locked(self, sessions: list[dict[str, Any]]) -> None:
+        if not self.store.state["settings"].get("auto_route_apps", True):
+            return
+        rules: dict[str, str] = self.store.state.get("app_rules", {})
+        bus_devs: dict[str, str] = self.store.state["devices"].get("bus_devices", {})
+        master_dev: str = self.store.state["devices"].get("master_output_device", "")
+        mixer = self.store.state["mixer"]
+        game_cmix, chat_cmix = _chatmix_multipliers(mixer.get("chatmix_balance", 0.0))
+        master_vol = 0.0 if mixer.get("master_muted") else float(mixer.get("master_volume", 1.0))
+
+        fallback_vol_map: dict[str, tuple[float, bool]] = {}
+
+        for sess in sessions:
+            exe_key = sess["exe_key"]
+            bus_id = rules.get(exe_key)
+            if not bus_id or bus_id not in OUTPUT_CHANNELS:
+                continue
+
+            target_vdev = bus_devs.get(bus_id, "")
+            # If bus has a dedicated virtual cable, route there (DSP engine handles EQ + volume).
+            # If bus is direct/Flat (no virtual cable), route directly to master physical output
+            # so moving an app from Game -> Media immediately moves it off Game's EQ!
+            desired_endpoint = target_vdev or master_dev
+            if desired_endpoint and self._router.available:
+                for pid in sess["pids"]:
+                    cur_ep = self._router.get_process_render_endpoint(pid)
+                    if cur_ep != desired_endpoint:
+                        if pid not in self._routed_originals:
+                            self._routed_originals[pid] = cur_ep
+                        self._router.set_process_render_endpoint(pid, desired_endpoint)
+
+            if not target_vdev:
+                ch_cfg = mixer["channels"][bus_id]
+                cmix = game_cmix if bus_id == "game" else (chat_cmix if bus_id == "chat" else 1.0)
+                eff_vol = min(1.0, max(0.0, float(ch_cfg["volume"]) * cmix * master_vol))
+                fallback_vol_map[exe_key] = (eff_vol, bool(ch_cfg["muted"]))
+
+        if fallback_vol_map and self._engine is not None:
+            self._engine.set_session_volumes(fallback_vol_map)
+
+    # --- Live Control Actions (called by FastAPI / WebSocket / KeyDeck / Tray) ---
+
+    def set_channel_volume(self, channel: str, volume: float, muted: bool | None = None) -> dict[str, Any]:
+        with self._lock:
+            v = max(0.0, min(1.0, float(volume)))
+            if channel == "master":
+                self.store.state["mixer"]["master_volume"] = v
+                if muted is not None:
+                    self.store.state["mixer"]["master_muted"] = bool(muted)
+                if self._engine:
+                    self._engine.send_command(
+                        {
+                            "cmd": "set_master_volume",
+                            "volume": v,
+                            "muted": bool(self.store.state["mixer"]["master_muted"]),
+                        }
+                    )
+            elif channel in CHANNELS:
+                ch_cfg = self.store.state["mixer"]["channels"][channel]
+                ch_cfg["volume"] = v
+                if muted is not None:
+                    ch_cfg["muted"] = bool(muted)
+                if self._engine:
+                    if channel == "mic":
+                        self._engine.set_mic_config(self._build_mic_dsp_payload())
+                    elif self.store.state["devices"]["bus_devices"].get(channel):
+                        self._engine.set_bus_volume(channel, v, bool(ch_cfg["muted"]))
+            else:
+                raise ValueError(f"Unknown channel: {channel}")
+            self.store.save_debounced()
+            self._sync_app_routing_locked(self._sessions_cache)
+            return self.get_snapshot()
+
+    def preview_channel_eq(self, channel: str, preset: dict[str, Any]) -> None:
+        """Push live EQ edits directly to the DSP engine in RAM without overwriting presets on disk."""
+        if channel not in CHANNELS:
+            raise ValueError(f"Unknown channel: {channel}")
+        with self._lock:
+            if not self._engine:
+                return
+            if channel == "mic":
+                payload = self._build_mic_dsp_payload()
+                payload["eq_preset"] = preset_to_engine_eq(preset)
+                self._engine.set_mic_config(payload)
+            elif self.store.state["devices"]["bus_devices"].get(channel):
+                self._engine.set_bus_preset(channel, preset)
+
+    def set_chatmix(self, balance: float) -> dict[str, Any]:
+        with self._lock:
+            b = max(-1.0, min(1.0, float(balance)))
+            self.store.state["mixer"]["chatmix_balance"] = round(b, 3)
+            if self._engine:
+                self._engine.set_chatmix(b)
+            self.store.save_debounced()
+            self._sync_app_routing_locked(self._sessions_cache)
+            return self.get_snapshot()
+
+    def set_channel_preset(self, channel: str, preset_id: str) -> dict[str, Any]:
+        if channel not in CHANNELS:
+            raise ValueError(f"Unknown channel: {channel}")
+        with self._lock:
+            preset = self.store.get_preset_by_id(preset_id, channel)
+            self.store.state["mixer"]["channels"][channel]["active_preset_id"] = preset["id"]
+            if self._engine:
+                if channel == "mic":
+                    self._engine.set_mic_config(self._build_mic_dsp_payload())
+                elif self.store.state["devices"]["bus_devices"].get(channel):
+                    self._engine.set_bus_preset(channel, preset)
+            self.store.save()
+            return self.get_snapshot()
+
+    def update_mic_dsp(self, updates: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            mic_dsp = self.store.state["mic_dsp"]
+            restart_needed = False
+            if "enabled" in updates and bool(updates["enabled"]) != bool(mic_dsp.get("enabled", True)):
+                restart_needed = True
+
+            for key in (
+                "enabled",
+                "bypass_all",
+                "engine",
+                "nvidia_mode",
+                "nvidia_dll_path",
+                "ai_denoise_enabled",
+                "ai_strength",
+                "post_filter_beta",
+                "gate_enabled",
+                "silero_vad_enabled",
+                "vad_sensitivity",
+                "gate_threshold_db",
+                "compressor_enabled",
+                "gain_db",
+                "sidetone_enabled",
+                "sidetone_volume",
+            ):
+                if key in updates:
+                    mic_dsp[key] = updates[key]
+
+            if "engine" in updates:
+                mic_dsp["ai_denoise_enabled"] = updates["engine"] != "none"
+            elif "ai_denoise_enabled" in updates:
+                if not updates["ai_denoise_enabled"]:
+                    mic_dsp["engine"] = "none"
+                elif mic_dsp.get("engine") == "none":
+                    mic_dsp["engine"] = "deepfilternet3"
+
+            self.store.save()
+            if restart_needed:
+                self.restart_engine()
+            elif self._engine:
+                self._engine.set_mic_config(self._build_mic_dsp_payload())
+                if "sidetone_enabled" in updates or "sidetone_volume" in updates:
+                    self._engine.set_sidetone(
+                        bool(mic_dsp.get("sidetone_enabled", False)),
+                        float(mic_dsp.get("sidetone_volume", 0.85)),
+                    )
+            return self.get_snapshot()
+
+    def assign_app_to_channel(self, exe_name: str, channel: str | None) -> dict[str, Any]:
+        exe_key = exe_name.strip().lower()
+        if not exe_key:
+            raise ValueError("Empty executable name")
+        if channel is not None and channel not in OUTPUT_CHANNELS:
+            raise ValueError(f"Invalid output channel: {channel}")
+
+        with self._lock:
+            rules = self.store.state.setdefault("app_rules", {})
+            if channel is None:
+                rules.pop(exe_key, None)
+                # Restore running PIDs of this app back to Windows default
+                for sess in self._sessions_cache:
+                    if sess["exe_key"] == exe_key:
+                        for pid in sess["pids"]:
+                            prev = self._routed_originals.pop(pid, None)
+                            self._router.set_process_render_endpoint(pid, prev)
+            else:
+                rules[exe_key] = channel
+                self._sync_app_routing_locked(self._sessions_cache)
+            self.store.save()
+            return self.get_snapshot()
+
+    def save_preset(self, preset: dict[str, Any], activate: bool = True) -> dict[str, Any]:
+        with self._lock:
+            saved = self.store.upsert_preset(preset)
+            ch = saved.get("channel", "game")
+            if activate and ch in CHANNELS:
+                self.store.state["mixer"]["channels"][ch]["active_preset_id"] = saved["id"]
+                if self._engine:
+                    if ch == "mic":
+                        self._engine.set_mic_config(self._build_mic_dsp_payload())
+                    elif self.store.state["devices"]["bus_devices"].get(ch):
+                        self._engine.set_bus_preset(ch, saved)
+                self.store.save()
+            return {"preset": saved, "state": self.get_snapshot()}
+
+    def delete_preset(self, preset_id: str) -> dict[str, Any]:
+        with self._lock:
+            self.store.delete_preset(preset_id)
+            return self.get_snapshot()
+
+    def update_devices(self, device_updates: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            dev_cfg = self.store.state["devices"]
+            needs_restart = False
+            for key in ("master_output_device", "mic_source_device", "mic_virtual_render_device"):
+                if key in device_updates:
+                    dev_cfg[key] = str(device_updates[key] or "")
+                    needs_restart = True
+            if "fallback_output_devices" in device_updates and isinstance(
+                device_updates["fallback_output_devices"], list
+            ):
+                dev_cfg["fallback_output_devices"] = device_updates["fallback_output_devices"]
+            if "fallback_mic_devices" in device_updates and isinstance(
+                device_updates["fallback_mic_devices"], list
+            ):
+                dev_cfg["fallback_mic_devices"] = device_updates["fallback_mic_devices"]
+            if "bus_devices" in device_updates and isinstance(device_updates["bus_devices"], dict):
+                for ch in OUTPUT_CHANNELS:
+                    if ch in device_updates["bus_devices"]:
+                        dev_cfg["bus_devices"][ch] = str(device_updates["bus_devices"][ch] or "")
+                        needs_restart = True
+            self.store.save()
+            if needs_restart:
+                self.restart_engine()
+            return self.get_snapshot()
+
+    def update_settings(self, updates: dict[str, Any]) -> dict[str, Any]:
+        valid_themes = {"obsidian", "amoled", "nord", "espresso", "light"}
+        with self._lock:
+            st = self.store.state.setdefault("settings", {})
+            bool_keys = (
+                "onboarding_completed",
+                "start_with_windows",
+                "start_minimized",
+                "auto_route_apps",
+                "restore_routes_on_exit",
+                "auto_fallback",
+            )
+            for key in bool_keys:
+                if key in updates:
+                    st[key] = bool(updates[key])
+
+            if "theme" in updates:
+                t = str(updates["theme"] or "").strip().lower()
+                if t in valid_themes:
+                    st["theme"] = t
+
+            if "start_with_windows" in updates or "start_minimized" in updates:
+                want_start = bool(st.get("start_with_windows", False))
+                want_min = bool(st.get("start_minimized", True))
+                set_autostart(want_start, minimized=want_min)
+                st["start_with_windows"] = is_autostart_enabled() if want_start else False
+
+            self.store.save()
+            snap = self.get_snapshot()
+
+        self._emit_event({"type": "state", "data": snap})
+        return snap
+
+    def update_hotkeys(self, updates: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            hk = self.store.state.setdefault(
+                "hotkeys",
+                {"enabled": False, "volume_step": 5, "mic_mute_beep": True, "bindings": {}},
+            )
+            if "enabled" in updates:
+                hk["enabled"] = bool(updates["enabled"])
+            if "mic_mute_beep" in updates:
+                hk["mic_mute_beep"] = bool(updates["mic_mute_beep"])
+            if "volume_step" in updates:
+                try:
+                    hk["volume_step"] = max(1, min(25, int(updates["volume_step"])))
+                except Exception:
+                    pass
+            if "bindings" in updates and isinstance(updates["bindings"], dict):
+                cleaned: dict[str, str] = {}
+                for k, v in updates["bindings"].items():
+                    s = str(v or "").strip()
+                    if s:
+                        cleaned[str(k)] = s
+                hk["bindings"] = cleaned
+            self.store.save()
+            enabled = bool(hk.get("enabled", False))
+            bindings = dict(hk.get("bindings", {}))
+
+        self._hotkeys.update(enabled, bindings)
+        return self.get_snapshot()
+
+    def mic_test(self, action: str, duration_sec: float = 10.0) -> dict[str, Any]:
+        act = str(action or "").strip().lower()
+        if act not in ("record", "play", "stop", "cancel"):
+            raise ValueError(f"Acción inválida de prueba de mic: {act}")
+        with self._lock:
+            if not self._engine or not self._engine_running:
+                raise RuntimeError("El motor de audio no está activo")
+            self._engine.send_command(
+                {
+                    "cmd": "mic_test",
+                    "action": act,
+                    "duration_sec": max(1.0, min(15.0, float(duration_sec))),
+                }
+            )
+            return {"ok": True, "action": act}
+
+    def _handle_hotkey_action(self, action: str) -> None:
+        """Execute a global hotkey action and broadcast updated state to UI/Flyout."""
+        try:
+            hk = self.store.state.get("hotkeys", {})
+            step = max(1, min(25, int(hk.get("volume_step", 5)))) / 100.0
+            snap: dict[str, Any] | None = None
+
+            if action == "chatmix_game":
+                cur = float(self.store.state["mixer"].get("chatmix_balance", 0.0))
+                snap = self.set_chatmix(max(-1.0, round(cur - 0.10, 2)))
+            elif action == "chatmix_chat":
+                cur = float(self.store.state["mixer"].get("chatmix_balance", 0.0))
+                snap = self.set_chatmix(min(1.0, round(cur + 0.10, 2)))
+            elif action == "chatmix_center":
+                snap = self.set_chatmix(0.0)
+            elif action == "preset_game_cycle":
+                game_presets = [
+                    p
+                    for p in self.store.state.get("custom_presets", [])
+                    if p.get("channel") == "game" and p.get("is_custom")
+                ]
+                if len(game_presets) >= 2:
+                    cur_id = self.store.state["mixer"]["channels"]["game"]["active_preset_id"]
+                    ids = [p["id"] for p in game_presets]
+                    next_idx = (ids.index(cur_id) + 1) % len(ids) if cur_id in ids else 0
+                    snap = self.set_channel_preset("game", ids[next_idx])
+            else:
+                # Per-channel actions: <channel>_vol_up, <channel>_vol_down, <channel>_mute
+                for ch in ("master", "game", "chat", "media", "aux", "mic"):
+                    if not action.startswith(f"{ch}_"):
+                        continue
+                    mx = self.store.state["mixer"]
+                    cur_v = float(mx["master_volume"] if ch == "master" else mx["channels"][ch]["volume"])
+                    cur_m = bool(mx["master_muted"] if ch == "master" else mx["channels"][ch]["muted"])
+                    if action == f"{ch}_vol_up":
+                        snap = self.set_channel_volume(ch, min(1.0, round(cur_v + step, 2)), None)
+                    elif action == f"{ch}_vol_down":
+                        snap = self.set_channel_volume(ch, max(0.0, round(cur_v - step, 2)), None)
+                    elif action == f"{ch}_mute":
+                        new_m = not cur_m
+                        snap = self.set_channel_volume(ch, cur_v, new_m)
+                        if ch == "mic" and hk.get("mic_mute_beep", True):
+                            play_mic_beep(new_m)
+                    break
+
+            if snap is not None:
+                self._emit_event({"type": "state", "data": snap})
+        except Exception:
+            pass
+
+    def get_snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            rules = self.store.state.get("app_rules", {})
+            settings = dict(self.store.state.get("settings", {}))
+            settings["start_with_windows"] = is_autostart_enabled()
+            sessions_enriched = []
+            for s in self._sessions_cache:
+                sessions_enriched.append(
+                    {
+                        **s,
+                        "assigned_channel": rules.get(s["exe_key"]),
+                    }
+                )
+            return {
+                "engine_running": self._engine_running,
+                "last_error": self._last_error,
+                "engine_capabilities": self._engine_capabilities,
+                "devices": self._devices_cache,
+                "device_names": self.store.state.get("device_names", {}),
+                "device_bindings": self.store.state["devices"],
+                "mixer": self.store.state["mixer"],
+                "mic_dsp": self.store.state["mic_dsp"],
+                "app_rules": rules,
+                "sessions": sessions_enriched,
+                "settings": settings,
+                "hotkeys": self.store.state.get(
+                    "hotkeys", {"enabled": False, "volume_step": 5, "mic_mute_beep": True, "bindings": {}}
+                ),
+                "hotkey_conflicts": self._hotkeys.get_conflicts(),
+                "telemetry": self._engine.latest_telemetry if self._engine else {},
+            }
+
+    def stop(self) -> None:
+        self._hotkeys.stop()
+        self._stop_event.set()
+        if self._monitor_thread:
+            self._monitor_thread.join(timeout=2.0)
+        self.store.flush()
+        with self._lock:
+            if self.store.state["settings"].get("restore_routes_on_exit", True):
+                for pid, prev_ep in list(self._routed_originals.items()):
+                    try:
+                        self._router.set_process_render_endpoint(pid, prev_ep)
+                    except Exception:
+                        pass
+                self._routed_originals.clear()
+            if self._engine is not None:
+                self._engine.stop()
+                self._engine = None
+            self._engine_running = False
+            self._router.close()
