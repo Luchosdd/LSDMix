@@ -10,6 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from lsdmix import __version__
 from lsdmix.paths import get_app_root
 
 PROJECT_ROOT = get_app_root()
@@ -199,12 +200,16 @@ def auto_pick_devices(devices: list[dict[str, Any]]) -> dict[str, Any]:
     if aux_vdev:
         used.add(aux_vdev)
 
-    chat_vdev = find_match(renders, ["Hi-Fi Cable Input", "CABLE-B Input", "Virtual Cable"], used)
+    media_vdev = find_match(renders, ["Hi-Fi Cable Input", "CABLE-B Input", "Virtual Cable"], used)
+    if media_vdev:
+        used.add(media_vdev)
+
+    chat_vdev = find_match(renders, ["CABLE-C Input", "VoiceMeeter Input", "VoiceMeeter Aux Input"], used)
     if chat_vdev:
         used.add(chat_vdev)
 
     # Fallback priority list (physical speakers/monitors excluding virtual cables)
-    virtual_kw = ("steam streaming", "vb-audio", "cable input", "cable output", "hi-fi cable", "sonar")
+    virtual_kw = ("steam streaming", "vb-audio", "cable input", "cable output", "hi-fi cable", "voicemeeter", "sonar")
     fallbacks = [
         d["id"]
         for d in renders
@@ -232,7 +237,7 @@ def auto_pick_devices(devices: list[dict[str, Any]]) -> dict[str, Any]:
         "bus_devices": {
             "game": game_vdev or "",
             "chat": chat_vdev or "",
-            "media": "",
+            "media": media_vdev or "",
             "aux": aux_vdev or "",
         },
     }
@@ -363,6 +368,9 @@ class ConfigStore:
                 "auto_route_apps": True,
                 "restore_routes_on_exit": True,
                 "auto_fallback": True,
+                "simple_mode": False,
+                "auto_check_updates": False,
+                "last_seen_version": __version__,
             },
             "hotkeys": {
                 "enabled": False,
@@ -401,6 +409,9 @@ class ConfigStore:
             st_cfg.setdefault("auto_route_apps", True)
             st_cfg.setdefault("restore_routes_on_exit", True)
             st_cfg.setdefault("auto_fallback", True)
+            st_cfg.setdefault("simple_mode", False)
+            st_cfg.setdefault("auto_check_updates", False)
+            st_cfg.setdefault("last_seen_version", "")
 
             # Forward-compatible defaults for hotkeys (all disabled by default)
             hk_cfg = loaded.setdefault("hotkeys", {})
@@ -517,12 +528,18 @@ class ConfigStore:
         if dev_cfg.get("mic_virtual_render_device"):
             already_assigned.add(dev_cfg["mic_virtual_render_device"])
 
+        st_cfg = self.state.get("settings", {})
+        allow_auto_buses = (
+            not bool(st_cfg.get("simple_mode", False))
+            and not bool(st_cfg.get("onboarding_completed", False))
+        )
+
         for ch in OUTPUT_CHANNELS:
             cur = bus_devs.get(ch, "")
             if cur and cur not in valid_ids:
                 bus_devs[ch] = ""
                 changed = True
-            elif not cur:
+            elif not cur and allow_auto_buses:
                 cand = auto["bus_devices"].get(ch, "")
                 if cand and cand not in already_assigned:
                     bus_devs[ch] = cand

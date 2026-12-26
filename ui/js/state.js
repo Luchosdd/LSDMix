@@ -17,6 +17,8 @@ export const state = {
   mixerBuilt: false,
   lastChipsSignature: "",
   lastDevicesSignature: "",
+  pendingMicEngine: null,
+  pendingMicSince: 0,
   ws: null,
 };
 
@@ -96,4 +98,29 @@ export async function loadPresetsForChannel(ch, query = "") {
 
 export async function preloadAllChannelPresets() {
   await Promise.all(["game", "chat", "media", "aux", "mic"].map((c) => loadPresetsForChannel(c)));
+}
+
+export async function copyTextToClipboard(text) {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {}
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.left = "-9999px";
+  ta.style.top = "0";
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch (_) {
+    ok = false;
+  }
+  document.body.removeChild(ta);
+  return ok;
 }

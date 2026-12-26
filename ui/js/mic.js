@@ -3,6 +3,7 @@
 import {
   ENGINE_CATALOG,
   ENGINE_ICONS,
+  ENGINE_SHORT_LABEL,
   SVG_BYPASS,
   SVG_HEADPHONES,
   SVG_SPEC_CPU,
@@ -12,6 +13,25 @@ import {
 import { api, dbToPct, debounce, esc, showToast, state } from "./state.js";
 
 let lastMicTestPhase = "idle";
+
+export function updateMicFallbackWarn() {
+  const warnEl = document.getElementById("mic-fallback-warn");
+  if (!warnEl || !state.snapshot) return;
+  const dsp = state.snapshot.mic_dsp || {};
+  const caps = state.snapshot.engine_capabilities || {};
+  const selectedEngine = dsp.engine || (dsp.ai_denoise_enabled === false ? "none" : "deepfilternet3");
+  const liveFallback = state.snapshot.telemetry?.mic?.fallback_note;
+  if (selectedEngine === "nvidia_maxine" && caps.nvidia_maxine && !caps.nvidia_maxine.available) {
+    warnEl.classList.remove("hidden");
+    warnEl.innerHTML =
+      "<strong>NVIDIA Audio Effects SDK no detectado:</strong> Si tenés una placa GeForce RTX, instalá el paquete oficial gratuito <em>NVIDIA Audio Effects SDK Redistributable</em>. Mientras tanto, LSDMix usa <strong>DeepFilterNet 3</strong> automáticamente como respaldo.";
+  } else if (liveFallback) {
+    warnEl.classList.remove("hidden");
+    warnEl.textContent = liveFallback;
+  } else {
+    warnEl.classList.add("hidden");
+  }
+}
 
 export function renderMicTab(onHeaderRefresh) {
   if (!state.snapshot || state.isDraggingRange) return;
@@ -38,15 +58,33 @@ export function renderMicTab(onHeaderRefresh) {
       <span class="engine-opt-sub">${eng.shortSub}</span>
     `;
     btn.addEventListener("click", async () => {
-      state.snapshot = await api("POST", "/api/mic/dsp", {
-        engine: eng.id,
-        bypass_all: false,
-      });
+      state.pendingMicEngine = eng.id;
+      state.pendingMicSince = Date.now();
+      if (onHeaderRefresh) onHeaderRefresh();
+      try {
+        state.snapshot = await api("POST", "/api/mic/dsp", {
+          engine: eng.id,
+          bypass_all: false,
+        });
+      } catch (err) {
+        state.pendingMicEngine = null;
+        if (onHeaderRefresh) onHeaderRefresh();
+        showToast(err.message || "Error al cambiar motor de micrófono");
+        return;
+      }
       renderMicTab(onHeaderRefresh);
       if (onHeaderRefresh) onHeaderRefresh();
       showToast(`Motor de micrófono → ${eng.name}`);
     });
     grid.appendChild(btn);
+  }
+
+  const aiBadge = document.getElementById("mic-ai-badge");
+  if (aiBadge) {
+    const liveEng = dsp.bypass_all
+      ? "bypass"
+      : state.snapshot.telemetry?.mic?.active_engine || selectedEngine;
+    aiBadge.textContent = `Activo: ${ENGINE_SHORT_LABEL[liveEng] || liveEng}`;
   }
 
   const meta = ENGINE_CATALOG.find((e) => e.id === selectedEngine) || ENGINE_CATALOG[1];
@@ -56,18 +94,7 @@ export function renderMicTab(onHeaderRefresh) {
   document.getElementById("explain-lat").innerHTML = `${SVG_SPEC_LAT} ${meta.latency}`;
   document.getElementById("explain-desc").textContent = meta.desc;
 
-  const warnEl = document.getElementById("mic-fallback-warn");
-  const liveFallback = state.snapshot.telemetry?.mic?.fallback_note;
-  if (selectedEngine === "nvidia_maxine" && caps.nvidia_maxine && !caps.nvidia_maxine.available) {
-    warnEl.classList.remove("hidden");
-    warnEl.innerHTML =
-      "<strong>NVIDIA Audio Effects SDK no detectado:</strong> Si tenés una placa GeForce RTX, instalá el paquete oficial gratuito <em>NVIDIA Audio Effects SDK Redistributable</em>. Mientras tanto, LSDMix usa <strong>DeepFilterNet 3</strong> automáticamente como respaldo.";
-  } else if (liveFallback) {
-    warnEl.classList.remove("hidden");
-    warnEl.textContent = liveFallback;
-  } else {
-    warnEl.classList.add("hidden");
-  }
+  updateMicFallbackWarn();
 
   const isNone = selectedEngine === "none";
   document.getElementById("mic-engine-subcontrols").classList.toggle("hidden", isNone);
@@ -241,7 +268,9 @@ export function bindMicEvents(onOpenMicEq, onHeaderRefresh) {
   });
   document.getElementById("btn-mic-bypass").addEventListener("click", async () => {
     const cur = Boolean(state.snapshot?.mic_dsp?.bypass_all);
-    await api("POST", "/api/mic/dsp", { bypass_all: !cur });
+    state.snapshot = await api("POST", "/api/mic/dsp", { bypass_all: !cur });
+    renderMicTab(onHeaderRefresh);
+    if (onHeaderRefresh) onHeaderRefresh();
   });
   document.getElementById("btn-mic-open-eq").addEventListener("click", () => {
     onOpenMicEq();

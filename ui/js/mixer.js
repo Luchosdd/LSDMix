@@ -84,7 +84,7 @@ export function ensureMixerBuilt(onSwitchTab) {
             <div class="custom-fader-thumb" id="fader-thumb-${meta.id}"></div>
           </div>
         </div>
-        <div class="v-vu-track">
+        <div class="v-vu-track" id="vu-track-${meta.id}">
           <div class="v-vu-fill" id="vu-${meta.id}"></div>
         </div>
       </div>
@@ -190,12 +190,12 @@ export function ensureMixerBuilt(onSwitchTab) {
     grid.appendChild(strip);
   }
 
-  // ChatMix Bar (spanning En Juego + Chat columns)
+  // ChatMix Bar (spanning Juego + Chat columns)
   const chatmix = document.createElement("div");
   chatmix.className = "chatmix-bar";
   chatmix.innerHTML = `
     <div class="chatmix-head">
-      <span class="chatmix-label" style="color:var(--c-game)">${CHANNEL_ICONS.game} En Juego</span>
+      <span class="chatmix-label" style="color:var(--c-game)">${CHANNEL_ICONS.game} Juego</span>
       <span>ChatMix · <span class="mono-val val-pill" id="chatmix-val">50 / 50 (Centro)</span></span>
       <span class="chatmix-label" style="color:var(--c-chat)">Chat ${CHANNEL_ICONS.chat}</span>
     </div>
@@ -211,7 +211,7 @@ export function ensureMixerBuilt(onSwitchTab) {
 
   cmSlider.addEventListener("input", () => {
     const p = Number(cmSlider.value);
-    cmVal.textContent = p === 0 ? "50 / 50 (Centro)" : p < 0 ? `En Juego +${Math.abs(p)}%` : `Chat +${p}%`;
+    cmVal.textContent = p === 0 ? "50 / 50 (Centro)" : p < 0 ? `Juego +${Math.abs(p)}%` : `Chat +${p}%`;
     pushChatMix(p / 100);
   });
   cmSlider.addEventListener("dblclick", async () => {
@@ -229,8 +229,23 @@ export function syncMixerDOM() {
   const snap = state.snapshot;
   const mixer = snap.mixer;
   const busDevs = snap.device_bindings?.bus_devices || {};
+  const hasAnyVirtualBus = ["game", "chat", "media", "aux"].some((c) => Boolean(busDevs[c]));
 
   for (const meta of CHANNEL_META) {
+    const vuTrack = document.getElementById(`vu-track-${meta.id}`);
+    if (vuTrack) {
+      const hasLiveVu = meta.isMic
+        ? true
+        : meta.isMaster
+        ? hasAnyVirtualBus
+        : Boolean(busDevs[meta.id]);
+      vuTrack.classList.toggle("hidden", !hasLiveVu);
+      if (!hasLiveVu) {
+        const vuFill = document.getElementById(`vu-${meta.id}`);
+        if (vuFill) vuFill.style.height = "0%";
+      }
+    }
+
     if (state.draggingFaderId !== meta.id) {
       const volVal = meta.isMaster ? mixer.master_volume : mixer.channels[meta.id].volume;
       setFaderVisual(meta.id, Math.round(Math.min(1, Math.max(0, volVal)) * 100));
@@ -260,8 +275,11 @@ export function syncMixerDOM() {
         devNameEl.textContent = n;
         devNameEl.title = n;
         const engKey = snap.mic_dsp?.engine || (snap.mic_dsp?.ai_denoise_enabled ? "deepfilternet3" : "none");
-        const on = engKey !== "none" && !snap.mic_dsp?.bypass_all;
-        devTagEl.textContent = ENGINE_SHORT_LABEL[engKey] || "IA ON";
+        const displayKey = snap.mic_dsp?.bypass_all
+          ? "bypass"
+          : snap.telemetry?.mic?.active_engine || engKey;
+        const on = displayKey !== "none" && displayKey !== "bypass";
+        devTagEl.textContent = ENGINE_SHORT_LABEL[displayKey] || displayKey;
         devTagEl.className = `mode-tag ${on ? "dsp" : "vol"}`;
         const hint = document.getElementById("mic-vmic-hint");
         if (hint) {
@@ -320,7 +338,7 @@ export function syncMixerDOM() {
   if (cmSlider && cmVal && !state.isDraggingRange) {
     const p = Math.round(Number(mixer.chatmix_balance || 0) * 100);
     cmSlider.value = String(p);
-    cmVal.textContent = p === 0 ? "50 / 50 (Centro)" : p < 0 ? `En Juego +${Math.abs(p)}%` : `Chat +${p}%`;
+    cmVal.textContent = p === 0 ? "50 / 50 (Centro)" : p < 0 ? `Juego +${Math.abs(p)}%` : `Chat +${p}%`;
   }
 }
 

@@ -4,12 +4,46 @@ import { ENGINE_CATALOG, ENGINE_ICONS, VIRTUAL_KEYWORDS } from "./constants.js";
 import { api, esc, showToast, state } from "./state.js";
 
 const TOTAL_STEPS = 4;
+const ALL_BUS_CHANNELS = ["game", "chat", "media", "aux"];
+const DEFAULT_EQ_ORDER = ["game", "media", "aux", "chat"];
+
+const WIZ_CHANNEL_GUIDE = {
+  game: {
+    label: "Juego",
+    dotClass: "c-game",
+    directNote: "Directo · volumen + ChatMix",
+    desc: "Juegos competitivos o inmersivos (pasos, explosiones, perfiles FPS/RPG).",
+  },
+  chat: {
+    label: "Chat",
+    dotClass: "c-chat",
+    directNote: "Directo · volumen + ChatMix",
+    desc: "Discord o llamadas. Suele ser el más fácil de dejar sin EQ porque las voces ya suenan claras.",
+  },
+  media: {
+    label: "Medios",
+    dotClass: "c-media",
+    directNote: "Directo · solo volumen",
+    desc: "Navegador, YouTube, películas y series. Ideal para perfiles de cine o diálogo.",
+  },
+  aux: {
+    label: "Aux (Música)",
+    dotClass: "c-aux",
+    directNote: "Directo · solo volumen",
+    desc: "Spotify, Spotifast y reproductores. Ideal para perfiles de música (graves y brillo).",
+  },
+};
+
 let currentStep = 1;
 let wizardState = {
   masterId: "",
   micInId: "",
   engine: "deepfilternet3",
   useSteam: false,
+  autoCheckUpdates: false,
+  simpleMode: false,
+  eqChannels: [],
+  eqTouched: false,
 };
 
 function isVirtualName(name) {
@@ -45,7 +79,7 @@ function detectVirtualCables(devices) {
   return { vbcable, hifi, steamSpk, steamMic, extras };
 }
 
-function computeRecommendedBusMapping(devices) {
+function getOutputCablePool(devices) {
   const { vbcable, hifi, steamSpk, steamMic, extras } = detectVirtualCables(devices);
   const used = new Set();
 
@@ -53,38 +87,59 @@ function computeRecommendedBusMapping(devices) {
   const micOut = vbcable || null;
   if (micOut) used.add(micOut.id);
 
-  // Build output EQ pool: non-Steam cables first (Hi-Fi + silent extras), plus Steam only if user opted in
-  const take = (cand) => {
+  const rawPool = wizardState.useSteam
+    ? [steamSpk, hifi, steamMic, ...extras]
+    : [hifi, ...extras];
+
+  const pool = [];
+  for (const cand of rawPool) {
     if (cand && !used.has(cand.id)) {
       used.add(cand.id);
-      return cand;
+      pool.push(cand);
     }
-    return null;
-  };
-  const takeNext = (list) => {
-    for (const c of list) {
-      const picked = take(c);
-      if (picked) return picked;
-    }
-    return null;
-  };
-
-  let game = null;
-  let chat = null;
-  let aux = null;
-
-  if (wizardState.useSteam) {
-    game = take(steamSpk) || take(hifi) || takeNext(extras);
-    chat = take(hifi) || takeNext(extras);
-    aux = take(steamMic) || takeNext(extras);
-  } else {
-    const nonSteamPool = [hifi, ...extras].filter(Boolean);
-    game = takeNext(nonSteamPool);
-    chat = takeNext(nonSteamPool);
-    aux = takeNext(nonSteamPool);
   }
 
-  return { micOut, game, chat, aux };
+  return { micOut, pool };
+}
+
+function reconcileEqChannels(poolLen, existingBusDevices = null) {
+  if (poolLen <= 0) {
+    wizardState.eqChannels = [];
+    return;
+  }
+
+  if (existingBusDevices && typeof existingBusDevices === "object") {
+    const seeded = ALL_BUS_CHANNELS.filter((ch) => Boolean(existingBusDevices[ch]));
+    if (seeded.length > 0) {
+      wizardState.eqChannels = seeded.slice(0, Math.min(4, poolLen));
+      return;
+    }
+  }
+
+  const maxSlots = Math.min(4, poolLen);
+  let next = wizardState.eqChannels.filter((ch) => ALL_BUS_CHANNELS.includes(ch));
+  if (!wizardState.eqTouched) {
+    for (const ch of DEFAULT_EQ_ORDER) {
+      if (next.length >= maxSlots) break;
+      if (!next.includes(ch)) next.push(ch);
+    }
+  }
+  if (next.length > maxSlots) {
+    next = next.slice(0, maxSlots);
+  }
+  wizardState.eqChannels = next;
+}
+
+function computeRecommendedBusMapping(devices) {
+  const { micOut, pool } = getOutputCablePool(devices);
+  reconcileEqChannels(pool.length);
+
+  const map = { micOut, pool, game: null, chat: null, media: null, aux: null };
+  const orderedSelected = DEFAULT_EQ_ORDER.filter((ch) => wizardState.eqChannels.includes(ch));
+  orderedSelected.forEach((ch, idx) => {
+    map[ch] = pool[idx] || null;
+  });
+  return map;
 }
 
 function renderStepIndicator() {
@@ -109,6 +164,18 @@ function renderStep1Cables() {
   const devs = state.snapshot?.devices || [];
   const { vbcable, hifi, steamSpk, steamMic } = detectVirtualCables(devs);
 
+  const modeSimpleBtn = document.getElementById("wiz-mode-simple");
+  const modeFullBtn = document.getElementById("wiz-mode-full");
+  if (modeSimpleBtn) modeSimpleBtn.classList.toggle("selected", Boolean(wizardState.simpleMode));
+  if (modeFullBtn) modeFullBtn.classList.toggle("selected", !wizardState.simpleMode);
+
+  const step1Desc = document.getElementById("wiz-step1-desc");
+  if (step1Desc) {
+    step1Desc.innerHTML = wizardState.simpleMode
+      ? "En <strong>Modo Simple</strong> solo necesitás <strong>VB-CABLE</strong> para enviar tu micrófono limpio a Discord y juegos. El volumen por app, mute, atajos y ChatMix funcionan sin cables extra."
+      : "Los cables virtuales de salida son <strong>solo para poder ecualizar</strong> cada canal por separado. Sin cables extra, el volumen independiente, mute, atajos y ChatMix funcionan igual.";
+  }
+
   const setStatus = (id, ok, okTxt, missTxt) => {
     const el = document.getElementById(id);
     if (!el) return;
@@ -119,12 +186,20 @@ function renderStep1Cables() {
   setStatus("wiz-st-vbcable", Boolean(vbcable), "Instalado", "Recomendado");
   setStatus("wiz-st-hifi", Boolean(hifi), "Instalado", "Opcional · EQ");
 
+  const hifiRow = document.getElementById("wiz-hifi-row");
+  if (hifiRow) hifiRow.classList.toggle("hidden", Boolean(wizardState.simpleMode));
+
   const steamRow = document.getElementById("wiz-steam-row");
   const steamGuide = document.getElementById("wiz-steam-guide");
   const steamChk = document.getElementById("wiz-use-steam");
   const hasSteam = Boolean(steamSpk || steamMic);
-  if (steamRow) steamRow.classList.toggle("hidden", !hasSteam);
-  if (steamGuide) steamGuide.classList.toggle("hidden", hasSteam);
+  if (wizardState.simpleMode) {
+    if (steamRow) steamRow.classList.add("hidden");
+    if (steamGuide) steamGuide.classList.add("hidden");
+  } else {
+    if (steamRow) steamRow.classList.toggle("hidden", !hasSteam);
+    if (steamGuide) steamGuide.classList.toggle("hidden", hasSteam);
+  }
   if (steamChk) steamChk.checked = hasSteam && wizardState.useSteam;
 }
 
@@ -172,14 +247,96 @@ function renderStep2Devices() {
   }
 
   const map = computeRecommendedBusMapping(devs);
-  const sum = document.getElementById("wiz-auto-summary");
-  if (sum) {
-    sum.innerHTML = `
-      <div><strong>Micrófono virtual:</strong> ${esc(map.micOut ? map.micOut.name : "Sin VB-CABLE (solo monitor local)")}</div>
-      <div><strong>En Juego:</strong> ${esc(map.game ? map.game.name : "Directo (volumen + ChatMix)")}</div>
-      <div><strong>Chat:</strong> ${esc(map.chat ? map.chat.name : "Directo (volumen + ChatMix)")}</div>
-      <div><strong>Aux (Música):</strong> ${esc(map.aux ? map.aux.name : "Directo (volumen)")}</div>
-    `;
+  const step2Title = document.getElementById("wiz-step2-title");
+  const step2Desc = document.getElementById("wiz-step2-desc");
+  const eqPickerBox = document.getElementById("wiz-eq-picker-box");
+  if (step2Title) {
+    step2Title.textContent = wizardState.simpleMode
+      ? "Paso 2 · Elegí tus Auriculares y tu Micrófono"
+      : "Paso 2 · Auriculares, Micrófono y Canales con EQ";
+  }
+  if (step2Desc) {
+    step2Desc.textContent = wizardState.simpleMode
+      ? "En Modo Simple todos los canales funcionan en modo Directo (volumen por app, mute, atajos y ChatMix sin cables de EQ)."
+      : "Elegí tus dispositivos físicos y decidí qué canales llevarán ecualizador independiente.";
+  }
+  if (eqPickerBox) {
+    eqPickerBox.classList.toggle("hidden", Boolean(wizardState.simpleMode));
+  }
+
+  const maxSlots = Math.min(4, map.pool.length);
+
+  const badgeEl = document.getElementById("wiz-eq-quota-badge");
+  if (badgeEl) {
+    if (maxSlots === 0) {
+      badgeEl.textContent = "Sin cables EQ";
+      badgeEl.className = "badge mono-val";
+    } else {
+      badgeEl.textContent = `${wizardState.eqChannels.length} / ${maxSlots} con EQ`;
+      badgeEl.className = `badge mono-val ${wizardState.eqChannels.length === maxSlots ? "gate-open" : ""}`;
+    }
+  }
+
+  const descEl = document.getElementById("wiz-eq-quota-desc");
+  if (descEl) {
+    if (maxSlots === 0) {
+      descEl.textContent =
+        "No se detectaron cables virtuales de salida extra. Los 4 canales funcionarán en modo Directo (volumen, mute, atajos y ChatMix). Podés instalar Hi-Fi Cable en el Paso 1 si querés ecualizar.";
+    } else if (maxSlots < 4) {
+      const chWord = maxSlots === 1 ? "canal" : "canales";
+      const rem = 4 - maxSlots;
+      const remVerb = rem === 1 ? "queda" : "quedan";
+      descEl.textContent = `Por la cantidad de cables virtuales firmados disponibles (${maxSlots}), podés ecualizar hasta ${maxSlots} ${chWord} a la vez y ${rem} ${remVerb} en modo Directo (mantiene volumen independiente, mute, atajos y ChatMix, solo sin EQ). Elegí cuáles preferís:`;
+    } else {
+      descEl.textContent =
+        "¡Tenés 4 o más cables virtuales disponibles! Podés activar el ecualizador independiente en los 4 canales al mismo tiempo.";
+    }
+  }
+
+  const gridEl = document.getElementById("wiz-eq-channels-grid");
+  if (gridEl) {
+    gridEl.innerHTML = "";
+    for (const chId of ALL_BUS_CHANNELS) {
+      const guide = WIZ_CHANNEL_GUIDE[chId];
+      const isSelected = wizardState.eqChannels.includes(chId);
+      const assignedCable = map[chId];
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `wiz-eq-card ${isSelected ? "selected" : ""} ${maxSlots === 0 ? "disabled" : ""}`;
+      btn.disabled = maxSlots === 0;
+      btn.innerHTML = `
+        <div class="wiz-eq-card-head">
+          <span class="wiz-eq-card-title"><span class="dot ${guide.dotClass}"></span>${esc(guide.label)}</span>
+          <span class="mode-tag ${isSelected ? "dsp" : "vol"}">${isSelected ? "EQ Activo" : "Directo · sin EQ"}</span>
+        </div>
+        <span class="wiz-eq-card-desc">${esc(guide.desc)}</span>
+        <span class="wiz-eq-card-cable">${esc(isSelected && assignedCable ? assignedCable.name : guide.directNote)}</span>
+      `;
+      btn.addEventListener("click", () => {
+        if (maxSlots === 0) return;
+        wizardState.eqTouched = true;
+        if (wizardState.eqChannels.includes(chId)) {
+          wizardState.eqChannels = wizardState.eqChannels.filter((c) => c !== chId);
+          renderStep2Devices();
+        } else if (maxSlots === 1) {
+          wizardState.eqChannels = [chId];
+          renderStep2Devices();
+        } else if (wizardState.eqChannels.length < maxSlots) {
+          wizardState.eqChannels = [...wizardState.eqChannels, chId];
+          renderStep2Devices();
+        } else {
+          showToast(
+            `Ya elegiste ${maxSlots} de ${maxSlots} canales con EQ. Desmarcá primero el que quieras dejar sin EQ.`
+          );
+        }
+      });
+      gridEl.appendChild(btn);
+    }
+  }
+
+  const micSum = document.getElementById("wiz-mic-summary");
+  if (micSum) {
+    micSum.innerHTML = `<strong>Micrófono virtual:</strong> ${esc(map.micOut ? map.micOut.name : "Sin VB-CABLE (solo monitor local)")}`;
   }
 }
 
@@ -239,7 +396,10 @@ function renderStep4DiscordAndGames() {
   const micOutName = map.micOut
     ? map.micOut.name.replace("CABLE Input", "CABLE Output")
     : "CABLE Output (VB-Audio Virtual Cable)";
-  const chatOutName = map.chat ? map.chat.name : "Predeterminado (tus auriculares)";
+  const chatOutName =
+    !wizardState.simpleMode && map.chat
+      ? map.chat.name
+      : "Predeterminado (tus auriculares)";
 
   const dMic = document.getElementById("wiz-discord-mic");
   const dSpk = document.getElementById("wiz-discord-spk");
@@ -247,6 +407,9 @@ function renderStep4DiscordAndGames() {
   if (dMic) dMic.textContent = micOutName;
   if (dSpk) dSpk.textContent = chatOutName;
   if (gMic) gMic.textContent = micOutName;
+
+  const updChk = document.getElementById("wiz-auto-updates");
+  if (updChk) updChk.checked = Boolean(wizardState.autoCheckUpdates);
 }
 
 function renderCurrentStep() {
@@ -257,7 +420,7 @@ function renderCurrentStep() {
   else if (currentStep === 4) renderStep4DiscordAndGames();
 }
 
-export function openSetupWizard() {
+export function openSetupWizard(opts = {}) {
   const overlay = document.getElementById("wizard-overlay");
   if (!overlay) return;
   currentStep = 1;
@@ -274,7 +437,12 @@ export function openSetupWizard() {
     micInId: b.mic_source_device || "",
     engine: dsp.engine || "deepfilternet3",
     useSteam: curUsesSteam,
+    autoCheckUpdates: Boolean(state.snapshot?.settings?.auto_check_updates),
+    simpleMode: opts.forceFullMode ? false : Boolean(state.snapshot?.settings?.simple_mode),
+    eqChannels: [],
+    eqTouched: false,
   };
+  reconcileEqChannels(getOutputCablePool(devs).pool.length, b.bus_devices);
   overlay.classList.remove("hidden");
   renderCurrentStep();
 }
@@ -288,7 +456,10 @@ export function bindWizardEvents(onSyncAll) {
   document.getElementById("wiz-btn-close").addEventListener("click", async () => {
     closeSetupWizard();
     if (state.snapshot && !state.snapshot.settings?.onboarding_completed) {
-      state.snapshot = await api("POST", "/api/settings", { onboarding_completed: true });
+      state.snapshot = await api("POST", "/api/settings", {
+        onboarding_completed: true,
+        last_seen_version: state.snapshot?.app_version || "",
+      });
     }
   });
 
@@ -315,18 +486,25 @@ export function bindWizardEvents(onSyncAll) {
       master_output_device: wizardState.masterId || curB.master_output_device || "",
       mic_source_device: wizardState.micInId || curB.mic_source_device || "",
       mic_virtual_render_device: map.micOut?.id || curB.mic_virtual_render_device || "",
-      bus_devices: {
-        game: map.game?.id || "",
-        chat: map.chat?.id || "",
-        media: curB.bus_devices?.media || "",
-        aux: map.aux?.id || "",
-      },
+      bus_devices: wizardState.simpleMode
+        ? { game: "", chat: "", media: "", aux: "" }
+        : {
+            game: map.game?.id || "",
+            chat: map.chat?.id || "",
+            media: map.media?.id || "",
+            aux: map.aux?.id || "",
+          },
     };
 
     try {
       await api("POST", "/api/mic/dsp", { engine: wizardState.engine, bypass_all: false });
       await api("POST", "/api/devices", devPayload);
-      state.snapshot = await api("POST", "/api/settings", { onboarding_completed: true });
+      state.snapshot = await api("POST", "/api/settings", {
+        onboarding_completed: true,
+        simple_mode: Boolean(wizardState.simpleMode),
+        auto_check_updates: Boolean(wizardState.autoCheckUpdates),
+        last_seen_version: state.snapshot?.app_version || "",
+      });
       closeSetupWizard();
       onSyncAll(true);
       showToast("¡LSDMix configurado y listo para usar!");
@@ -335,10 +513,35 @@ export function bindWizardEvents(onSyncAll) {
     }
   });
 
+  const modeSimpleBtn = document.getElementById("wiz-mode-simple");
+  const modeFullBtn = document.getElementById("wiz-mode-full");
+  if (modeSimpleBtn) {
+    modeSimpleBtn.addEventListener("click", () => {
+      wizardState.simpleMode = true;
+      wizardState.eqTouched = false;
+      renderStep1Cables();
+    });
+  }
+  if (modeFullBtn) {
+    modeFullBtn.addEventListener("click", () => {
+      wizardState.simpleMode = false;
+      wizardState.eqTouched = false;
+      renderStep1Cables();
+    });
+  }
+
   const steamChk = document.getElementById("wiz-use-steam");
   if (steamChk) {
     steamChk.addEventListener("change", (ev) => {
       wizardState.useSteam = Boolean(ev.target.checked);
+      wizardState.eqTouched = false;
+    });
+  }
+
+  const wizUpdChk = document.getElementById("wiz-auto-updates");
+  if (wizUpdChk) {
+    wizUpdChk.addEventListener("change", (ev) => {
+      wizardState.autoCheckUpdates = Boolean(ev.target.checked);
     });
   }
 

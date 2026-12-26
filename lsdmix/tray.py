@@ -197,7 +197,7 @@ class LSDMixTray:
             [
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem(
-                    "Perfil En Juego",
+                    "Perfil Juego",
                     pystray.Menu(lambda: self._game_preset_items()),
                 ),
                 pystray.MenuItem(

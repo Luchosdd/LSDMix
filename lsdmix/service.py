@@ -7,9 +7,11 @@ import threading
 import time
 from typing import Any, Callable
 
+from lsdmix import __version__
 from lsdmix.app_router import WindowsAppRouter
 from lsdmix.autostart import is_autostart_enabled, set_autostart
 from lsdmix.config import CHANNELS, OUTPUT_CHANNELS, ConfigStore
+from lsdmix.diagnostics import build_diagnostic_report
 from lsdmix.hotkeys import GlobalHotkeyManager, play_mic_beep
 from lsdmix.engine_client import (
     DEFAULT_ENGINE_BIN,
@@ -19,6 +21,7 @@ from lsdmix.engine_client import (
     probe_engine_capabilities,
 )
 from lsdmix.sessions import list_audio_sessions
+from lsdmix.updates import CHANGELOG, check_for_updates
 
 
 def db_to_linear(db: float) -> float:
@@ -52,6 +55,7 @@ class LSDMixService:
         self._routed_originals: dict[int, str | None] = {}
         self._engine_running: bool = False
         self._last_error: str | None = None
+        self._update_status: dict[str, Any] | None = None
         self._telemetry_listeners: list[Callable[[dict[str, Any]], None]] = []
         self._hotkeys = GlobalHotkeyManager(on_action=self._handle_hotkey_action)
 
@@ -168,6 +172,31 @@ class LSDMixService:
             target=self._background_monitor_loop, name="LSDMixMonitor", daemon=True
         )
         self._monitor_thread.start()
+        if bool(self.store.state.get("settings", {}).get("auto_check_updates", False)):
+            threading.Thread(
+                target=self._auto_check_updates_once,
+                name="LSDMixUpdateCheck",
+                daemon=True,
+            ).start()
+
+    def _auto_check_updates_once(self) -> None:
+        if self._stop_event.wait(4.0):
+            return
+        try:
+            self.check_for_updates(broadcast=True)
+        except Exception:
+            pass
+
+    def check_for_updates(self, broadcast: bool = True) -> dict[str, Any]:
+        res = check_for_updates(__version__)
+        with self._lock:
+            self._update_status = res
+        if broadcast:
+            self._emit_event({"type": "state", "data": self.get_snapshot()})
+        return res
+
+    def get_diagnostic_report(self) -> str:
+        return build_diagnostic_report(self.get_snapshot())
 
     def restart_engine(self) -> None:
         with self._lock:
@@ -555,10 +584,15 @@ class LSDMixService:
                 "auto_route_apps",
                 "restore_routes_on_exit",
                 "auto_fallback",
+                "simple_mode",
+                "auto_check_updates",
             )
             for key in bool_keys:
                 if key in updates:
                     st[key] = bool(updates[key])
+
+            if "last_seen_version" in updates:
+                st["last_seen_version"] = str(updates["last_seen_version"] or "").strip()[:32]
 
             if "theme" in updates:
                 t = str(updates["theme"] or "").strip().lower()
@@ -686,6 +720,9 @@ class LSDMixService:
                     }
                 )
             return {
+                "app_version": __version__,
+                "changelog": CHANGELOG,
+                "update_status": self._update_status,
                 "engine_running": self._engine_running,
                 "last_error": self._last_error,
                 "engine_capabilities": self._engine_capabilities,

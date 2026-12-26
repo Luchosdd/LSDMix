@@ -120,7 +120,7 @@ FLYOUT_THEMES: dict[str, dict[str, str]] = {
 
 CHANNELS: list[dict[str, Any]] = [
     {"id": "master", "label": "Maestro", "accent": "#60a5fa", "is_master": True},
-    {"id": "game", "label": "En Juego", "accent": "#22c55e", "is_master": False},
+    {"id": "game", "label": "Juego", "accent": "#22c55e", "is_master": False},
     {"id": "chat", "label": "Chat", "accent": "#38bdf8", "is_master": False},
     {"id": "media", "label": "Medios", "accent": "#f43f5e", "is_master": False},
     {"id": "aux", "label": "Aux", "accent": "#a855f7", "is_master": False},
@@ -376,7 +376,7 @@ class QuickVolumeFlyout:
 
         cm_head = tk.Frame(footer, bg=th[0]["footer_bg"])
         cm_head.pack(fill="x", padx=14, pady=(9, 2))
-        cm_game_lbl = tk.Label(cm_head, text="EN JUEGO", bg=th[0]["footer_bg"], fg="#22c55e", font=("Segoe UI Bold", 8))
+        cm_game_lbl = tk.Label(cm_head, text="JUEGO", bg=th[0]["footer_bg"], fg="#22c55e", font=("Segoe UI Bold", 8))
         cm_game_lbl.pack(side="left")
         cm_val_lbl = tk.Label(
             cm_head, text="CHATMIX · 50 / 50", bg=th[0]["footer_bg"], fg=th[0]["text_soft"], font=("Consolas", 9, "bold")

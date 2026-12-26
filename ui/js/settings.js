@@ -1,7 +1,179 @@
 /* Tab 5: Settings (General + Global Hotkeys Sub-Tabs) */
 
 import { HOTKEY_GROUPS, THEME_CATALOG } from "./constants.js";
-import { api, esc, showToast, state } from "./state.js";
+import { api, copyTextToClipboard, esc, showToast, state } from "./state.js";
+import { openSetupWizard } from "./wizard.js";
+
+let checkingUpdates = false;
+
+const WN_TAG_LABELS = {
+  feature: "Nuevo",
+  fix: "Corrección",
+  improvement: "Mejora",
+};
+
+export function renderUpdateStatus() {
+  if (!state.snapshot) return;
+  const verBadge = document.getElementById("settings-version-badge");
+  if (verBadge && state.snapshot.app_version) {
+    verBadge.textContent = `v${state.snapshot.app_version}`;
+  }
+  const autoChk = document.getElementById("set-auto-updates");
+  if (autoChk) {
+    autoChk.checked = Boolean(state.snapshot.settings?.auto_check_updates);
+  }
+  const box = document.getElementById("update-status-box");
+  if (!box) return;
+
+  if (checkingUpdates) {
+    box.className = "update-status-box";
+    box.textContent = "Consultando el último release en GitHub...";
+    return;
+  }
+
+  const upd = state.snapshot.update_status;
+  if (!upd) {
+    box.className = "update-status-box hidden";
+    box.innerHTML = "";
+    return;
+  }
+
+  if (!upd.ok) {
+    box.className = "update-status-box error";
+    box.innerHTML = `<span>${esc(upd.error || "No se pudo verificar actualizaciones.")}</span>`;
+    return;
+  }
+
+  if (upd.update_available) {
+    const notesHtml = upd.release_notes
+      ? `<pre class="update-notes-preview">${esc(upd.release_notes)}</pre>`
+      : "";
+    box.className = "update-status-box available";
+    box.innerHTML = `
+      <div class="update-status-head">
+        <strong>Nueva versión disponible: v${esc(upd.latest_version)}</strong>
+        <button class="btn-primary btn-sm" id="btn-open-release-url">Descargar en GitHub ↗</button>
+      </div>
+      ${notesHtml}
+    `;
+    const dlBtn = box.querySelector("#btn-open-release-url");
+    if (dlBtn && upd.release_url) {
+      dlBtn.addEventListener("click", async () => {
+        try {
+          await api("POST", "/api/open-url", { url: upd.release_url });
+        } catch (_) {
+          window.open(upd.release_url, "_blank");
+        }
+      });
+    }
+    return;
+  }
+
+  box.className = "update-status-box ok";
+  box.innerHTML = `<span>Tenés la última versión instalada (<strong>v${esc(upd.current_version || state.snapshot.app_version)}</strong>).</span>`;
+}
+
+export async function runManualUpdateCheck(triggerBtn = null, onDone = null) {
+  if (checkingUpdates) return;
+  checkingUpdates = true;
+  const settingsBtn = document.getElementById("btn-check-updates");
+  const btns = [...new Set([triggerBtn, settingsBtn].filter(Boolean))];
+  for (const b of btns) {
+    b.disabled = true;
+    b.classList.add("is-loading");
+  }
+  renderUpdateStatus();
+  try {
+    const res = await api("POST", "/api/updates/check");
+    if (state.snapshot) state.snapshot.update_status = res;
+    if (res.ok && res.update_available) {
+      showToast(`¡Nueva versión disponible: v${res.latest_version}!`);
+    } else if (res.ok) {
+      showToast("Ya tenés la última versión de LSDMix");
+    } else {
+      showToast(res.error || "No se pudo consultar actualizaciones");
+    }
+  } catch (err) {
+    showToast(err.message || "Error al buscar actualizaciones");
+  } finally {
+    checkingUpdates = false;
+    for (const b of btns) {
+      b.disabled = false;
+      b.classList.remove("is-loading");
+    }
+    renderUpdateStatus();
+    if (typeof onDone === "function") onDone();
+  }
+}
+
+export async function copyDiagnostics() {
+  try {
+    const res = await api("GET", "/api/diagnostics");
+    const ok = await copyTextToClipboard(res.report || "");
+    if (ok) {
+      showToast("Diagnóstico copiado al portapapeles (sin datos personales)");
+    } else {
+      showToast("No se pudo acceder al portapapeles");
+    }
+  } catch (err) {
+    showToast(err.message || "Error al generar diagnóstico");
+  }
+}
+
+export function openWhatsNewModal() {
+  const overlay = document.getElementById("whats-new-overlay");
+  const titleEl = document.getElementById("wn-title");
+  const bodyEl = document.getElementById("wn-body");
+  if (!overlay || !bodyEl || !state.snapshot) return;
+
+  const curVer = state.snapshot.app_version || "";
+  if (titleEl) {
+    titleEl.textContent = curVer ? `Novedades de LSDMix v${curVer}` : "Novedades de LSDMix";
+  }
+
+  const changelog = Array.isArray(state.snapshot.changelog) ? state.snapshot.changelog : [];
+  if (!changelog.length) {
+    bodyEl.innerHTML = `<p class="card-desc">No hay notas de versión disponibles.</p>`;
+  } else {
+    bodyEl.innerHTML = changelog
+      .map((entry) => {
+        const isCurrent = entry.version === curVer;
+        const itemsHtml = (entry.items || [])
+          .map((it) => {
+            const t = ["feature", "fix", "improvement"].includes(it.type) ? it.type : "feature";
+            return `
+              <li class="wn-item">
+                <span class="wn-tag ${t}">${WN_TAG_LABELS[t]}</span>
+                <span>${esc(it.text)}</span>
+              </li>
+            `;
+          })
+          .join("");
+        return `
+          <div class="wn-version-block ${isCurrent ? "current" : ""}">
+            <div class="wn-version-head">
+              <strong>v${esc(entry.version)} · ${esc(entry.title || "")}</strong>
+              ${isCurrent ? `<span class="mode-tag dsp">Actual</span>` : `<span class="badge mono-val">${esc(entry.date || "")}</span>`}
+            </div>
+            <ul class="wn-items">${itemsHtml}</ul>
+          </div>
+        `;
+      })
+      .join("");
+  }
+  overlay.classList.remove("hidden");
+}
+
+export async function closeWhatsNewModal() {
+  const overlay = document.getElementById("whats-new-overlay");
+  if (overlay) overlay.classList.add("hidden");
+  const curVer = state.snapshot?.app_version || "";
+  if (curVer && state.snapshot?.settings?.last_seen_version !== curVer) {
+    try {
+      state.snapshot = await api("POST", "/api/settings", { last_seen_version: curVer });
+    } catch (_) {}
+  }
+}
 
 export function applyTheme(themeId) {
   const id = themeId || "obsidian";
@@ -9,6 +181,14 @@ export function applyTheme(themeId) {
     document.documentElement.removeAttribute("data-theme");
   } else {
     document.documentElement.setAttribute("data-theme", id);
+  }
+}
+
+export function applyUiMode(isSimple) {
+  if (isSimple) {
+    document.documentElement.setAttribute("data-ui-mode", "simple");
+  } else {
+    document.documentElement.removeAttribute("data-ui-mode");
   }
 }
 
@@ -179,15 +359,19 @@ export function renderSettingsTab() {
   const st = state.snapshot.settings || {};
   const theme = st.theme || "obsidian";
   applyTheme(theme);
+  applyUiMode(Boolean(st.simple_mode));
   renderThemeSelector(theme);
   document.getElementById("set-start-windows").checked = Boolean(st.start_with_windows);
   document.getElementById("set-start-minimized").checked = Boolean(st.start_minimized);
   document.getElementById("set-auto-route").checked = st.auto_route_apps !== false;
   document.getElementById("set-restore-routes").checked = st.restore_routes_on_exit !== false;
+  const simpleChk = document.getElementById("set-simple-mode");
+  if (simpleChk) simpleChk.checked = Boolean(st.simple_mode);
+  renderUpdateStatus();
   renderHotkeysSubtab();
 }
 
-export function bindSettingsEvents(onSwitchTab) {
+export function bindSettingsEvents(onSwitchTab, onHeaderRefresh = null) {
   document.getElementById("btn-open-settings").addEventListener("click", () => {
     recordingHotkeyAction = null;
     onSwitchTab(state.activeTab === "settings" ? "mixer" : "settings");
@@ -223,6 +407,14 @@ export function bindSettingsEvents(onSwitchTab) {
   });
 
   window.addEventListener("keydown", async (ev) => {
+    if (ev.key === "Escape") {
+      const wn = document.getElementById("whats-new-overlay");
+      if (wn && !wn.classList.contains("hidden")) {
+        ev.preventDefault();
+        closeWhatsNewModal();
+        return;
+      }
+    }
     if (!recordingHotkeyAction) return;
     ev.preventDefault();
     ev.stopPropagation();
@@ -255,4 +447,50 @@ export function bindSettingsEvents(onSwitchTab) {
   bindSettingToggle("set-start-minimized", "start_minimized", "LSDMix arrancará minimizado en la bandeja", "LSDMix abrirá la ventana al iniciar");
   bindSettingToggle("set-auto-route", "auto_route_apps", "Enrutamiento automático activado", "Enrutamiento automático desactivado");
   bindSettingToggle("set-restore-routes", "restore_routes_on_exit", "Las rutas se restaurarán al salir", "Se mantendrán las rutas al salir");
+  const simpleChk = document.getElementById("set-simple-mode");
+  if (simpleChk) {
+    simpleChk.addEventListener("change", async (ev) => {
+      const val = ev.target.checked;
+      applyUiMode(val);
+      state.snapshot = await api("POST", "/api/settings", { simple_mode: val });
+      renderSettingsTab();
+      if (val) {
+        showToast("Modo Simple activado (solo Mezcla, Micrófono y Dispositivos)");
+      } else {
+        const busDevs = state.snapshot?.device_bindings?.bus_devices || {};
+        const hasAnyBus = ["game", "chat", "media", "aux"].some((c) => Boolean(busDevs[c]));
+        if (!hasAnyBus) {
+          openSetupWizard({ forceFullMode: true });
+          showToast("Modo Completo activado · Elegí tus cables y canales con EQ");
+        } else {
+          showToast("Modo Completo activado (ecualizadores visibles)");
+        }
+      }
+    });
+  }
+  bindSettingToggle(
+    "set-auto-updates",
+    "auto_check_updates",
+    "Búsqueda automática de actualizaciones activada",
+    "Búsqueda automática desactivada (100% Zero Telemetry)"
+  );
+
+  const checkBtn = document.getElementById("btn-check-updates");
+  if (checkBtn) {
+    checkBtn.addEventListener("click", () => runManualUpdateCheck(checkBtn, onHeaderRefresh));
+  }
+
+  const diagBtn = document.getElementById("btn-copy-diagnostics");
+  if (diagBtn) {
+    diagBtn.addEventListener("click", () => copyDiagnostics());
+  }
+
+  const openWnBtn = document.getElementById("btn-open-whats-new");
+  if (openWnBtn) {
+    openWnBtn.addEventListener("click", () => openWhatsNewModal());
+  }
+  const wnClose = document.getElementById("wn-btn-close");
+  if (wnClose) wnClose.addEventListener("click", () => closeWhatsNewModal());
+  const wnOk = document.getElementById("wn-btn-ok");
+  if (wnOk) wnOk.addEventListener("click", () => closeWhatsNewModal());
 }

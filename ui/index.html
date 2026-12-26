@@ -24,7 +24,7 @@
       <nav class="main-tabs" id="main-tabs" role="tablist">
         <button class="tab-btn active" data-tab="mixer">Mezcla</button>
         <span class="tab-sep"></span>
-        <button class="tab-btn" data-tab="game"><span class="dot c-game"></span>En Juego</button>
+        <button class="tab-btn" data-tab="game"><span class="dot c-game"></span>Juego</button>
         <button class="tab-btn" data-tab="chat"><span class="dot c-chat"></span>Chat</button>
         <button class="tab-btn" data-tab="media"><span class="dot c-media"></span>Medios</button>
         <button class="tab-btn" data-tab="aux"><span class="dot c-aux"></span>Aux</button>
@@ -34,12 +34,19 @@
       </nav>
 
       <div class="status-cluster">
+        <button class="update-pill hidden" id="btn-header-update" title="Nueva versión disponible en GitHub">
+          <svg class="svg-icon" style="width:12px;height:12px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><polyline points="5 12 12 5 19 12"/></svg>
+          <span id="header-update-text">Actualización</span>
+        </button>
         <div class="status-pill" id="engine-status-pill" title="Estado del motor de audio Rust">
           <span class="status-led" id="engine-led"></span>
           <span id="engine-status-text">Conectando...</span>
         </div>
         <button class="icon-btn" id="btn-refresh-devices" title="Re-escanear dispositivos de audio">
           <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        </button>
+        <button class="icon-btn" id="btn-header-check-updates" title="Buscar actualizaciones">
+          <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         </button>
         <button class="icon-btn" id="btn-open-settings" title="Configuración">
           <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -50,7 +57,10 @@
     <!-- Error banner (hidden when healthy) -->
     <div class="alert-banner hidden" id="error-banner">
       <span id="error-banner-text"></span>
-      <button class="btn-ghost btn-xs" id="btn-restart-engine">Reiniciar motor</button>
+      <div class="error-banner-actions">
+        <button class="btn-ghost btn-xs" id="btn-error-copy-diag">Copiar diagnóstico</button>
+        <button class="btn-ghost btn-xs" id="btn-restart-engine">Reiniciar motor</button>
+      </div>
     </div>
 
     <!-- Main Workspace -->
@@ -71,7 +81,7 @@
             <div class="sidebar-header">
               <div class="card-title-with-icon">
                 <span class="title-icon eq-chan-icon" id="eq-channel-icon"></span>
-                <h2 id="eq-channel-title">En Juego</h2>
+                <h2 id="eq-channel-title">Juego</h2>
               </div>
               <span class="bus-mode-badge" id="eq-bus-badge">Bus Virtual Activo</span>
             </div>
@@ -448,9 +458,16 @@
                 <select id="dev-mic-out"></select>
               </div>
             </div>
+            <div class="devices-footer devices-simple-footer">
+              <div class="hint-box">
+                <svg class="svg-icon" style="width:14px;height:14px;color:#38bdf8;margin-right:4px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                <span><strong>Modo Simple activo:</strong> todos los canales funcionan en modo Directo sin cables de EQ extra. Podés activar ecualizadores cuando quieras en Configuración.</span>
+              </div>
+              <button class="btn-primary" id="btn-save-devices-simple">Aplicar y reiniciar motor</button>
+            </div>
           </div>
 
-          <div class="card">
+          <div class="card" id="card-virtual-buses">
             <div class="card-header">
               <div class="card-title-with-icon">
                 <span class="title-icon purple">
@@ -461,11 +478,17 @@
                   <p class="card-desc">Cada canal con cable virtual propio aplica su EQ independiente en tiempo real.</p>
                 </div>
               </div>
-              <span class="badge">Multi-EQ · Compatible con anti-cheat</span>
+              <div class="settings-header-actions">
+                <span class="badge">Multi-EQ · Compatible con anti-cheat</span>
+                <button class="btn-secondary btn-sm btn-with-icon" id="btn-bus-assign-wizard" title="Abrir asistente para detectar cables y asignar canales con EQ">
+                  <svg class="svg-icon" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5L12 2Z"/></svg>
+                  Asistente de asignación
+                </button>
+              </div>
             </div>
             <div class="form-grid bus-grid">
               <div class="field bus-field bus-game">
-                <label><span class="dot c-game"></span> En Juego</label>
+                <label><span class="dot c-game"></span> Juego</label>
                 <select id="dev-bus-game"></select>
               </div>
               <div class="field bus-field bus-chat">
@@ -473,7 +496,7 @@
                 <select id="dev-bus-chat"></select>
               </div>
               <div class="field bus-field bus-media">
-                <label><span class="dot c-media"></span> Medios (opcional)</label>
+                <label><span class="dot c-media"></span> Medios (Navegador / Películas)</label>
                 <select id="dev-bus-media"></select>
               </div>
               <div class="field bus-field bus-aux">
@@ -484,7 +507,7 @@
             <div class="devices-footer">
               <div class="hint-box">
                 <svg class="svg-icon" style="width:14px;height:14px;color:#38bdf8;margin-right:4px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                <span>Para 3 buses simultáneos (Juego + Chat + Aux), usá <code>VB-CABLE</code> y <code>VB-Audio Hi-Fi Cable</code>.</span>
+                <span>Para 3 buses simultáneos (hasta 3 canales con EQ simultáneo), usá <code>VB-CABLE</code> y <code>VB-Audio Hi-Fi Cable</code>.</span>
               </div>
               <button class="btn-primary" id="btn-save-devices">Aplicar y reiniciar motor</button>
             </div>
@@ -582,7 +605,7 @@
               <div class="setting-row">
                 <div class="setting-info">
                   <strong>Enrutar aplicaciones automáticamente</strong>
-                  <small>Mueve cada app a su canal asignado (En Juego, Chat, Aux) apenas empieza a sonar.</small>
+                  <small>Mueve cada app a su canal asignado (Juego, Chat, Medios, Aux) apenas empieza a sonar.</small>
                 </div>
                 <label class="switch">
                   <input type="checkbox" id="set-auto-route" checked />
@@ -597,6 +620,17 @@
                 </div>
                 <label class="switch">
                   <input type="checkbox" id="set-restore-routes" checked />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <strong>Modo Simple (ocultar ecualizadores de canales)</strong>
+                  <small>Deja solo Mezcla, Micrófono y Dispositivos. Ideal si solo querés controlar volumen por app, ChatMix y limpiar tu micrófono sin configurar cables de EQ.</small>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="set-simple-mode" />
                   <span class="slider"></span>
                 </label>
               </div>
@@ -616,6 +650,54 @@
               </div>
               <div class="theme-grid" id="theme-selector-grid">
                 <!-- Populated dynamically by settings.js -->
+              </div>
+            </div>
+
+            <div class="card" id="card-updates-diagnostics">
+              <div class="card-header">
+                <div class="card-title-with-icon">
+                  <span class="title-icon sky">
+                    <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                  </span>
+                  <div>
+                    <div class="wiz-cable-head" style="margin-bottom:0">
+                      <h3>Actualizaciones y Diagnóstico</h3>
+                      <span class="badge mono-val" id="settings-version-badge">v1.1.0</span>
+                    </div>
+                    <p class="card-desc">100% Zero Telemetry: sin chequeos en segundo plano a menos que los actives.</p>
+                  </div>
+                </div>
+                <div class="settings-header-actions">
+                  <button class="btn-ghost btn-sm" id="btn-open-whats-new">Ver novedades</button>
+                  <button class="btn-secondary btn-sm btn-with-icon" id="btn-check-updates">
+                    <svg class="svg-icon" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                    Buscar actualizaciones
+                  </button>
+                </div>
+              </div>
+
+              <div class="update-status-box hidden" id="update-status-box"></div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <strong>Buscar actualizaciones automáticamente al iniciar</strong>
+                  <small>Desactivado por defecto para mantener 100% Zero Telemetry. Si lo activás, solo consulta el último release de GitHub sin enviar datos.</small>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="set-auto-updates" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <strong>Copiar diagnóstico técnico</strong>
+                  <small>Copia al portapapeles un resumen limpio (dispositivos WASAPI, sample rates, cables virtuales, motor IA y versión de Windows, sin datos personales) listo para GitHub o Reddit.</small>
+                </div>
+                <button class="btn-secondary btn-sm btn-with-icon" id="btn-copy-diagnostics">
+                  <svg class="svg-icon" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  Copiar diagnóstico
+                </button>
               </div>
             </div>
 
@@ -703,10 +785,28 @@
       </div>
 
       <div class="wizard-body">
-        <!-- STEP 1: Virtual Cables -->
+        <!-- STEP 1: Mode & Virtual Cables -->
         <div class="wiz-panel active" id="wiz-step-1">
-          <h3>Paso 1 · Cables Virtuales (100% gratis y seguros con anti-cheat)</h3>
-          <p class="card-desc">Los cables virtuales de salida son <strong>solo para poder ecualizar</strong> cada canal por separado. Sin cables extra, el volumen independiente, mute, atajos y ChatMix funcionan igual.</p>
+          <h3>Paso 1 · Elegí cómo querés usar LSDMix</h3>
+
+          <div class="wiz-mode-grid">
+            <button type="button" class="wiz-mode-card" id="wiz-mode-simple" data-mode="simple">
+              <div class="wiz-cable-head">
+                <strong>Modo Simple</strong>
+                <span class="mode-tag dsp">Recomendado · 1 cable</span>
+              </div>
+              <small>Volumen por app, ChatMix y micrófono con IA. Solo requiere VB-CABLE.</small>
+            </button>
+            <button type="button" class="wiz-mode-card selected" id="wiz-mode-full" data-mode="full">
+              <div class="wiz-cable-head">
+                <strong>Modo Completo (con EQ)</strong>
+                <span class="mode-tag vol">Avanzado · Multi-EQ</span>
+              </div>
+              <small>Todo lo anterior + ecualizador paramétrico de 10 bandas por canal.</small>
+            </button>
+          </div>
+
+          <p class="card-desc" id="wiz-step1-desc">Los cables virtuales de salida son <strong>solo para poder ecualizar</strong> cada canal por separado. Sin cables extra, el volumen independiente, mute, atajos y ChatMix funcionan igual.</p>
 
           <div class="wiz-cable-list">
             <div class="wiz-cable-row">
@@ -720,7 +820,7 @@
               <button class="btn-secondary btn-sm" data-open-url="https://vb-audio.com/Cable/">Descargar VB-CABLE ↗</button>
             </div>
 
-            <div class="wiz-cable-row">
+            <div class="wiz-cable-row" id="wiz-hifi-row">
               <div>
                 <div class="wiz-cable-head">
                   <strong>VB-Audio Hi-Fi Cable</strong>
@@ -737,7 +837,7 @@
                   <strong>¿Aprovechar también los canales virtuales de Steam?</strong>
                   <span class="mode-tag dsp" id="wiz-st-steam">Detectado</span>
                 </div>
-                <small>Es <strong>solo para sumar más canales con ecualizador simultáneo</strong> (En Juego + Chat + Aux). <strong>Aviso:</strong> si usás <em>Steam Remote Play</em> (stremear a una tele/celular) puede interferir, y si desinstalás Steam esos canales desaparecen.</small>
+                <small>Es <strong>solo para sumar más canales con ecualizador simultáneo</strong> (hasta 3 canales con EQ simultáneo). <strong>Aviso:</strong> si usás <em>Steam Remote Play</em> (stremear a una tele/celular) puede interferir, y si desinstalás Steam esos canales desaparecen.</small>
               </div>
               <label class="switch" title="Usar Steam Streaming como canales virtuales extra para EQ">
                 <input type="checkbox" id="wiz-use-steam" />
@@ -764,8 +864,8 @@
 
         <!-- STEP 2: Physical Headset & Mic -->
         <div class="wiz-panel" id="wiz-step-2">
-          <h3>Paso 2 · Elegí tus Auriculares y tu Micrófono</h3>
-          <p class="card-desc">Solo seleccioná tus dispositivos físicos. LSDMix conecta los cables virtuales automáticamente.</p>
+          <h3 id="wiz-step2-title">Paso 2 · Auriculares, Micrófono y Canales con EQ</h3>
+          <p class="card-desc" id="wiz-step2-desc">Elegí tus dispositivos físicos y decidí qué canales llevarán ecualizador independiente.</p>
 
           <div class="wiz-form-two">
             <div class="field">
@@ -778,10 +878,16 @@
             </div>
           </div>
 
-          <div class="wiz-summary-box">
-            <strong>Asignación automática detectada:</strong>
-            <div class="wiz-summary-grid" id="wiz-auto-summary"></div>
+          <div class="wiz-eq-picker-box" id="wiz-eq-picker-box">
+            <div class="wiz-eq-picker-head">
+              <strong>¿Qué canales querés con Ecualizador (EQ)?</strong>
+              <span class="badge mono-val" id="wiz-eq-quota-badge">0 / 0 con EQ</span>
+            </div>
+            <p class="card-desc" id="wiz-eq-quota-desc"></p>
+            <div class="wiz-eq-grid" id="wiz-eq-channels-grid"></div>
           </div>
+
+          <div class="wiz-mic-summary-bar" id="wiz-mic-summary"></div>
         </div>
 
         <!-- STEP 3: AI Denoise Engine -->
@@ -837,6 +943,17 @@
               <small><strong>Atajo recomendado:</strong> si ponés <code>CABLE Output</code> como <strong>Micrófono predeterminado en Windows</strong>, todos los juegos van a usar tu voz limpia automáticamente sin tener que cambiarlo juego por juego.</small>
             </div>
           </div>
+
+          <div class="wiz-updates-row">
+            <div class="setting-info">
+              <strong>Buscar actualizaciones automáticamente al iniciar</strong>
+              <small>Opcional (desactivado por defecto · 100% Zero Telemetry). Solo consulta el último release público en GitHub sin enviar ningún dato de tu PC.</small>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="wiz-auto-updates" />
+              <span class="slider"></span>
+            </label>
+          </div>
         </div>
       </div>
 
@@ -844,6 +961,30 @@
         <button class="btn-ghost" id="wiz-btn-prev">← Anterior</button>
         <div style="flex:1"></div>
         <button class="btn-primary" id="wiz-btn-next">Siguiente →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- What's New Modal (shown once after updating to a new version) -->
+  <div class="wizard-overlay hidden" id="whats-new-overlay" role="dialog" aria-modal="true">
+    <div class="wizard-modal wn-modal">
+      <div class="wizard-header">
+        <div class="brand-cluster">
+          <div class="brand-mark" aria-hidden="true">
+            <img src="/static/assets/lsdmix_icon.svg" alt="" class="brand-logo" />
+          </div>
+          <div>
+            <h2 id="wn-title">Novedades de LSDMix</h2>
+            <p class="card-desc">Qué cambió en esta versión</p>
+          </div>
+        </div>
+        <button class="icon-btn" id="wn-btn-close" title="Cerrar">✕</button>
+      </div>
+      <div class="wizard-body wn-body" id="wn-body"></div>
+      <div class="wizard-footer">
+        <span class="card-desc" id="wn-footer-note">Sin telemetría · Todo funciona 100% local</span>
+        <div style="flex:1"></div>
+        <button class="btn-primary" id="wn-btn-ok">Entendido</button>
       </div>
     </div>
   </div>

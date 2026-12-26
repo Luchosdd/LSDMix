@@ -2,7 +2,7 @@
 
 export const CHANNEL_META = [
   { id: "master", label: "Maestro", accent: "#60a5fa", isMaster: true },
-  { id: "game",   label: "En Juego", accent: "#22c55e", chipBg: "#14532d", chipBorder: "#22c55e88" },
+  { id: "game",   label: "Juego", accent: "#22c55e", chipBg: "#14532d", chipBorder: "#22c55e88" },
   { id: "chat",   label: "Chat",     accent: "#38bdf8", chipBg: "#0c4a6e", chipBorder: "#38bdf888" },
   { id: "media",  label: "Medios",   accent: "#f43f5e", chipBg: "#881337", chipBorder: "#f43f5e88" },
   { id: "aux",    label: "Aux",      accent: "#a855f7", chipBg: "#4c1d95", chipBorder: "#a855f788" },
@@ -134,6 +134,7 @@ export const VIRTUAL_KEYWORDS = [
   "cable input",
   "cable output",
   "hi-fi cable",
+  "voicemeeter",
   "sonar",
 ];
 
@@ -181,7 +182,7 @@ export const HOTKEY_GROUPS = [
     ],
   },
   {
-    title: "En Juego",
+    title: "Juego",
     dotClass: "c-game",
     items: [
       { id: "game_vol_up", label: "Subir volumen" },
@@ -229,10 +230,10 @@ export const HOTKEY_GROUPS = [
     title: "ChatMix y Perfiles",
     dotClass: "c-chat",
     items: [
-      { id: "chatmix_game", label: "ChatMix → En Juego" },
+      { id: "chatmix_game", label: "ChatMix → Juego" },
       { id: "chatmix_chat", label: "ChatMix → Chat" },
       { id: "chatmix_center", label: "Centrar ChatMix (50/50)" },
-      { id: "preset_game_cycle", label: "Alternar perfil En Juego" },
+      { id: "preset_game_cycle", label: "Alternar perfil Juego" },
     ],
   },
 ];

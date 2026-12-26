@@ -8,14 +8,15 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Callable
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from lsdmix.service import LSDMixService
-
+from lsdmix import __version__
 from lsdmix.paths import get_app_root
+from lsdmix.service import LSDMixService
+from lsdmix.updates import is_allowed_release_url
 
 UI_DIR = get_app_root() / "ui"
 
@@ -97,7 +98,15 @@ def create_app(
         finally:
             service.remove_telemetry_listener(on_telemetry)
 
-    app = FastAPI(title="LSDMix Local API", version="0.4.0", lifespan=lifespan)
+    app = FastAPI(title="LSDMix Local API", version=__version__, lifespan=lifespan)
+
+    @app.middleware("http")
+    async def no_cache_ui_assets(request: Request, call_next: Callable[[Request], Any]):
+        response = await call_next(request)
+        path = request.url.path
+        if path == "/" or path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
@@ -253,6 +262,14 @@ def create_app(
         await broadcast_json({"type": "state", "data": snap})
         return snap
 
+    @app.post("/api/updates/check")
+    async def check_updates() -> dict[str, Any]:
+        return await asyncio.to_thread(service.check_for_updates, True)
+
+    @app.get("/api/diagnostics")
+    def get_diagnostics() -> dict[str, Any]:
+        return {"report": service.get_diagnostic_report(), "version": __version__}
+
     @app.post("/api/ui/open")
     def open_main_ui() -> dict[str, bool]:
         if on_open_main is not None:
@@ -261,7 +278,7 @@ def create_app(
 
     @app.post("/api/open-url")
     def open_external_url(req: OpenUrlRequest) -> dict[str, bool]:
-        if req.url not in ALLOWED_EXTERNAL_URLS:
+        if req.url not in ALLOWED_EXTERNAL_URLS and not is_allowed_release_url(req.url):
             raise HTTPException(status_code=400, detail="URL no permitida")
         webbrowser.open(req.url)
         return {"ok": True}

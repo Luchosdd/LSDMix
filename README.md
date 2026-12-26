@@ -21,7 +21,7 @@
 
 ## ¿Qué es LSDMix?
 
-**LSDMix** separa el audio de tu PC en canales independientes (**Maestro, En Juego, Chat, Medios, Aux/Música y Micrófono**) con un motor de audio nativo en **Rust** de latencia ultra baja. Podés aplicar **ecualizadores paramétricos de 10 bandas distintos al mismo tiempo** (por ejemplo, perfil competitivo en *En Juego* y *Music: Punchy* en *Aux/Música*), limpiar tu micrófono en tiempo real con **4 motores de IA + Silero VAD** y controlar todo sin salir de tus partidas.
+**LSDMix** separa el audio de tu PC en canales independientes (**Maestro, Juego, Chat, Medios, Aux/Música y Micrófono**) con un motor de audio nativo en **Rust** de latencia ultra baja. Podés aplicar **ecualizadores paramétricos de 10 bandas distintos al mismo tiempo** (por ejemplo, perfil competitivo en *Juego* y *Music: Punchy* en *Aux/Música*), limpiar tu micrófono en tiempo real con **4 motores de IA + Silero VAD** y controlar todo sin salir de tus partidas.
 
 Al cerrar la ventana principal, la interfaz se descarga por completo de la RAM (**0 procesos WebView2**) y solo queda el motor en segundo plano junto al reloj consumiendo **<1% de CPU**.
 
@@ -33,11 +33,13 @@ Al cerrar la ventana principal, la interfaz se descarga por completo de la RAM (
 - **4 Motores de Cancelación de Ruido por IA + Silero VAD:** elegí el motor que mejor se adapte a tu PC. Los motores que no usás quedan descargados y consumen **0 MB**. Incluye Noise Gate inteligente, nivelador/boost de voz y ecualizador de voz.
 - **Prueba rápida de micrófono (10 s):** grabá tu voz ya procesada (post-DSP) en RAM y escuchate directo en tus auriculares para calibrar tu micrófono sin molestar a nadie en Discord.
 - **Menú rápido en el tray (estilo EarTrumpet):** icono de volumen junto al reloj que abre en `<5 ms` para subir/bajar cualquier canal y mover el **ChatMix** sin abrir la app completa.
-- **ChatMix:** balanceá con un solo deslizador el volumen entre **En Juego** y **Chat (Discord)** al instante.
+- **ChatMix:** balanceá con un solo deslizador el volumen entre **Juego** y **Chat (Discord)** al instante.
 - **Cambio automático de auriculares y micrófono (Auto-Fallback):** si enchufás tus auriculares inalámbricos por cable USB para cargarlos (o desconectás un dispositivo), LSDMix cambia tanto la salida como el micrófono automáticamente en ~3 segundos según tu lista de prioridad.
 - **Atajos globales de teclado nativos (`RegisterHotKey`):** asigná teclas para subir/bajar volumen, mutear cualquier canal o mover ChatMix dentro de cualquier juego (**0% CPU en reposo**, sin hooks de teclado).
 - **5 Temas sincronizados** (*Obsidian, AMOLED, Nord, Espresso y Modo Claro*) aplicados en vivo tanto en la app como en el menú rápido del tray.
-- **Asistente guiado de 4 pasos:** al abrirlo por primera vez te guía en menos de 5 minutos para dejar cables, auriculares, motor IA, Discord y juegos listos.
+- **Modo Simple o Modo Completo (con EQ):** elegí en el asistente o en Configuración si querés una vista ultra limpia (solo Mezcla, Micrófono y Dispositivos, con un único cable `VB-CABLE`) o el modo completo con ecualizadores simultáneos por canal.
+- **Actualizaciones manuales (Zero Telemetry) y Diagnóstico en 1 clic:** botón para comprobar si salió un release nuevo en GitHub (con chequeo automático opcional apagado por defecto), modal **What's New** al actualizar y botón **Copiar diagnóstico** sanitizado sin datos personales.
+- **Asistente guiado de 4 pasos:** al abrirlo por primera vez te guía en menos de 5 minutos para elegir modo, cables, auriculares, qué canales llevan EQ, motor IA, Discord y juegos.
 
 ---
 
@@ -78,7 +80,7 @@ No necesitás instalar Python ni Rust.
 4. Seguí el **asistente de 4 pasos** que se abre automáticamente:
    - **Paso 1 — Cables virtuales (gratis y firmados por Microsoft):**
      - **[VB-CABLE](https://vb-audio.com/Cable/)** *(recomendado)*: esencial para enviar tu micrófono limpio con IA a Discord y juegos.
-     - **[VB-Audio Hi-Fi Cable](https://vb-audio.com/Cable/index.htm)** *(opcional)*: sirve **solo para poder ecualizar** un canal de salida (por ejemplo *En Juego* o *Aux*). Sin cables extra, el volumen independiente, mute, atajos y ChatMix funcionan igual en modo Directo.
+     - **[VB-Audio Hi-Fi Cable](https://vb-audio.com/Cable/index.htm)** *(opcional)*: sirve **solo para poder ecualizar** un canal de salida (por ejemplo *Juego* o *Aux*). Sin cables extra, el volumen independiente, mute, atajos y ChatMix funcionan igual en modo Directo.
      - Si ya tenés otros cables virtuales firmados (`VB-CABLE A/B`, `VoiceMeeter`) LSDMix los detecta automáticamente. Si tenés `Steam Streaming` instalado, el asistente te pregunta si querés aprovecharlo para sumar más buses con EQ simultáneo (avisando la compatibilidad con *Steam Remote Play*).
    - **Paso 2 — Auriculares y Micrófono:** elegís tus dispositivos físicos y LSDMix conecta los cables virtuales automáticamente.
    - **Paso 3 — Motor IA:** elegís el motor según tu PC.
@@ -118,7 +120,7 @@ En **Dispositivos → Cambio Automático (Auto-Fallback)** ponés el dispositivo
 <details>
 <summary><strong>¿Envía datos o telemetría a internet?</strong></summary>
 
-**Nunca.** Todo corre 100% local en `127.0.0.1` y toda tu configuración se guarda únicamente en `data/lsdmix_state.json` en tu propia PC. No hay cuentas, login ni conexiones externas (los únicos enlaces externos son los botones de descarga oficiales de VB-Audio / NVIDIA que abrís vos si querés).
+**Nunca.** Todo corre 100% local en `127.0.0.1` y toda tu configuración se guarda únicamente en `data/lsdmix_state.json` en tu propia PC. No hay cuentas, login ni telemetría. El buscador de actualizaciones es **manual por defecto** (0 conexiones en segundo plano); solo consulta el último release público en GitHub si vos tocás el botón o activás la opción de búsqueda automática.
 </details>
 
 ---
@@ -146,9 +148,9 @@ python -m venv .venv
 
 ### Generar paquete portable para GitHub Releases
 ```powershell
-.\build_release.ps1 -Version "1.0.0"
+.\build_release.ps1 -Version "1.1.0"
 ```
-Genera `dist\LSDMix_v1.0.0_Portable.zip` listo para subir a **GitHub Releases**.
+Genera `dist\LSDMix_v1.1.0_Portable.zip` listo para subir a **GitHub Releases**.
 
 ---
 

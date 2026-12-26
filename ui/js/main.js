@@ -3,29 +3,69 @@
 import { ENGINE_SHORT_LABEL } from "./constants.js";
 import { bindDevicesEvents, renderDevicesTab } from "./devices.js";
 import { bindEqEvents, openEqForChannel, updateEqBusBadge } from "./eq.js";
-import { bindMicEvents, renderMicTab, updateMicTestUI } from "./mic.js";
+import { bindMicEvents, renderMicTab, updateMicFallbackWarn, updateMicTestUI } from "./mic.js";
 import { ensureMixerBuilt, syncAppChips, syncMixerDOM } from "./mixer.js";
-import { applyTheme, bindSettingsEvents, cancelHotkeyRecording, renderSettingsTab } from "./settings.js";
+import {
+  applyTheme,
+  applyUiMode,
+  bindSettingsEvents,
+  cancelHotkeyRecording,
+  copyDiagnostics,
+  openWhatsNewModal,
+  renderSettingsTab,
+  renderUpdateStatus,
+  runManualUpdateCheck,
+} from "./settings.js";
 import { api, dbToPct, preloadAllChannelPresets, showToast, state } from "./state.js";
 import { bindWizardEvents, openSetupWizard } from "./wizard.js";
+
+let lastTelemetryEngine = null;
+let lastTelemetryFallback = null;
 
 function renderHeaderStatus() {
   if (!state.snapshot) return;
   const led = document.getElementById("engine-led");
   const txt = document.getElementById("engine-status-text");
   const errBanner = document.getElementById("error-banner");
+  const updBtn = document.getElementById("btn-header-update");
+  const updTxt = document.getElementById("header-update-text");
 
   if (state.snapshot.engine_running) {
     led.className = "status-led ok";
     const dsp = state.snapshot.mic_dsp || {};
-    const activeEng = dsp.bypass_all
-      ? "Bypass"
-      : state.snapshot.telemetry?.mic?.active_engine || dsp.engine || "deepfilternet3";
+    const telEng = state.snapshot.telemetry?.mic?.active_engine || "";
+    let activeEng = telEng || dsp.engine || "deepfilternet3";
+    let pendingSuffix = "";
+    if (dsp.bypass_all) {
+      activeEng = "bypass";
+    } else if (
+      state.pendingMicEngine &&
+      Date.now() - state.pendingMicSince < 4000 &&
+      telEng !== state.pendingMicEngine
+    ) {
+      activeEng = state.pendingMicEngine;
+      pendingSuffix = "...";
+    }
     const label = ENGINE_SHORT_LABEL[activeEng] || activeEng;
-    txt.textContent = `Motor Rust · 48 kHz · ${label}`;
+    txt.textContent = `Motor Rust · 48 kHz · ${label}${pendingSuffix}`;
   } else {
     led.className = "status-led err";
     txt.textContent = "Motor detenido";
+  }
+
+  if (updBtn && updTxt) {
+    const upd = state.snapshot.update_status;
+    const hasUpdate = Boolean(upd?.ok && upd?.update_available && upd.latest_version);
+    if (hasUpdate) {
+      updTxt.textContent = `v${upd.latest_version} disponible`;
+      updBtn.classList.remove("hidden");
+    } else {
+      updBtn.classList.add("hidden");
+    }
+    const headerCheckBtn = document.getElementById("btn-header-check-updates");
+    if (headerCheckBtn) {
+      headerCheckBtn.classList.toggle("hidden", hasUpdate);
+    }
   }
 
   if (state.snapshot.last_error) {
@@ -38,6 +78,12 @@ function renderHeaderStatus() {
 
 function switchTab(tab) {
   cancelHotkeyRecording();
+  if (
+    state.snapshot?.settings?.simple_mode &&
+    ["game", "chat", "media", "aux"].includes(tab)
+  ) {
+    tab = "mixer";
+  }
   state.activeTab = tab;
   document.querySelectorAll(".tab-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.tab === tab);
@@ -70,6 +116,7 @@ function switchTab(tab) {
 
 function updateTelemetryUI(tel) {
   if (!tel) return;
+  if (state.snapshot) state.snapshot.telemetry = tel;
   const buses = tel.buses || {};
   let maxBusDb = -96;
   for (const ch of ["game", "chat", "media", "aux"]) {
@@ -83,6 +130,24 @@ function updateTelemetryUI(tel) {
 
   const mic = tel.mic;
   if (mic) {
+    const curEng = mic.active_engine || null;
+    const curFb = mic.fallback_note || null;
+    if (state.pendingMicEngine) {
+      const elapsed = Date.now() - state.pendingMicSince;
+      if (curEng === state.pendingMicEngine || (curFb && elapsed > 200) || elapsed >= 4000) {
+        state.pendingMicEngine = null;
+        renderHeaderStatus();
+      }
+    }
+    if (curEng !== lastTelemetryEngine || curFb !== lastTelemetryFallback) {
+      lastTelemetryEngine = curEng;
+      lastTelemetryFallback = curFb;
+      renderHeaderStatus();
+      if (state.activeTab === "mic") {
+        updateMicFallbackWarn();
+      }
+    }
+
     const micVu = document.getElementById("vu-mic");
     if (micVu) micVu.style.height = `${dbToPct(mic.output_rms_db)}%`;
 
@@ -123,6 +188,11 @@ function syncUIWithSnapshot(forceDevices = false) {
   if (state.snapshot?.settings?.theme) {
     applyTheme(state.snapshot.settings.theme);
   }
+  const isSimple = Boolean(state.snapshot?.settings?.simple_mode);
+  applyUiMode(isSimple);
+  if (isSimple && ["game", "chat", "media", "aux"].includes(state.activeTab)) {
+    switchTab("mixer");
+  }
   renderHeaderStatus();
   if (state.activeTab === "mixer") {
     ensureMixerBuilt(switchTab);
@@ -137,6 +207,8 @@ function syncUIWithSnapshot(forceDevices = false) {
   }
   if (state.activeTab === "settings") {
     renderSettingsTab();
+  } else {
+    renderUpdateStatus();
   }
   if (document.getElementById("panel-eq").classList.contains("active")) {
     updateEqBusBadge();
@@ -212,11 +284,30 @@ function bindGlobalEvents() {
     syncUIWithSnapshot(true);
     showToast("Motor DSP reiniciado");
   });
+  const errDiagBtn = document.getElementById("btn-error-copy-diag");
+  if (errDiagBtn) {
+    errDiagBtn.addEventListener("click", () => copyDiagnostics());
+  }
+  const headerUpdBtn = document.getElementById("btn-header-update");
+  if (headerUpdBtn) {
+    headerUpdBtn.addEventListener("click", () => {
+      switchTab("settings");
+      const genBtn = document.querySelector('.subnav-btn[data-subtab="general"]');
+      if (genBtn) genBtn.click();
+      document.getElementById("card-updates-diagnostics")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  }
+  const headerCheckUpdBtn = document.getElementById("btn-header-check-updates");
+  if (headerCheckUpdBtn) {
+    headerCheckUpdBtn.addEventListener("click", () => {
+      runManualUpdateCheck(headerCheckUpdBtn, renderHeaderStatus);
+    });
+  }
 
   bindEqEvents();
   bindMicEvents(() => openEqForChannel("mic"), renderHeaderStatus);
   bindDevicesEvents(syncUIWithSnapshot);
-  bindSettingsEvents(switchTab);
+  bindSettingsEvents(switchTab, renderHeaderStatus);
   bindWizardEvents(syncUIWithSnapshot);
 }
 
@@ -227,6 +318,11 @@ async function bootstrap() {
   syncUIWithSnapshot(true);
   if (state.snapshot?.settings && state.snapshot.settings.onboarding_completed === false) {
     openSetupWizard();
+  } else if (
+    state.snapshot?.app_version &&
+    state.snapshot?.settings?.last_seen_version !== state.snapshot.app_version
+  ) {
+    openWhatsNewModal();
   }
   connectWebSocket();
 }

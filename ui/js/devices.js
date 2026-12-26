@@ -2,6 +2,105 @@
 
 import { VIRTUAL_KEYWORDS } from "./constants.js";
 import { api, esc, showToast, state } from "./state.js";
+import { openSetupWizard } from "./wizard.js";
+
+const BUS_SELECT_MAP = [
+  { id: "dev-bus-game", key: "game", label: "Juego" },
+  { id: "dev-bus-chat", key: "chat", label: "Chat" },
+  { id: "dev-bus-media", key: "media", label: "Medios" },
+  { id: "dev-bus-aux", key: "aux", label: "Aux" },
+];
+
+const SAFE_VIRTUAL_BUS_KEYWORDS = [
+  "vb-audio",
+  "hi-fi cable",
+  "cable input",
+  "cable-a",
+  "cable-b",
+  "cable-c",
+  "cable-d",
+  "steam streaming",
+  "voicemeeter",
+  "virtual cable",
+  "virtual audio",
+];
+
+function isSonarDevice(name) {
+  return String(name || "").toLowerCase().includes("steelseries sonar");
+}
+
+function isCable16ch(name) {
+  return String(name || "").toLowerCase().includes("cable in 16ch");
+}
+
+function isSafeVirtualBusDevice(dev) {
+  const nl = String(dev?.name || "").toLowerCase();
+  if (isSonarDevice(nl) || isCable16ch(nl)) return false;
+  return SAFE_VIRTUAL_BUS_KEYWORDS.some((kw) => nl.includes(kw));
+}
+
+function renderMicOutSelect(renders, masterId, selectedMicOutId, force = true) {
+  const sel = document.getElementById("dev-mic-out");
+  if (!sel) return;
+  if (!force && document.activeElement === sel) return;
+  const micOutPool = renders.filter(
+    (d) =>
+      (isSafeVirtualBusDevice(d) && d.id !== masterId) ||
+      (selectedMicOutId && d.id === selectedMicOutId)
+  );
+  sel.innerHTML = "";
+  const emptyOpt = document.createElement("option");
+  emptyOpt.value = "";
+  emptyOpt.textContent = "(Solo Sidetone / Sin cable virtual)";
+  if (!selectedMicOutId) emptyOpt.selected = true;
+  sel.appendChild(emptyOpt);
+  for (const d of micOutPool) {
+    const opt = document.createElement("option");
+    opt.value = d.id;
+    opt.textContent = `${d.name} (${d.native_sample_rate || 48000} Hz)`;
+    if (d.id === selectedMicOutId) opt.selected = true;
+    sel.appendChild(opt);
+  }
+}
+
+function renderBusSelects(renders, masterId, micOutId, busSelections, force = true) {
+  for (const bus of BUS_SELECT_MAP) {
+    const sel = document.getElementById(bus.id);
+    if (!sel) continue;
+    if (!force && document.activeElement === sel) continue;
+
+    const selectedId = busSelections[bus.key] || "";
+    const eligible = renders.filter(
+      (d) =>
+        (isSafeVirtualBusDevice(d) && d.id !== masterId && d.id !== micOutId) ||
+        (selectedId && d.id === selectedId)
+    );
+
+    sel.innerHTML = "";
+    const directOpt = document.createElement("option");
+    directOpt.value = "";
+    directOpt.textContent = "(Directo — solo volumen)";
+    if (!selectedId) directOpt.selected = true;
+    sel.appendChild(directOpt);
+
+    for (const d of eligible) {
+      const opt = document.createElement("option");
+      opt.value = d.id;
+      const usedBy = BUS_SELECT_MAP.find(
+        (other) => other.key !== bus.key && busSelections[other.key] && busSelections[other.key] === d.id
+      );
+      const baseLabel = `${d.name} (${d.native_sample_rate || 48000} Hz)`;
+      if (usedBy) {
+        opt.disabled = true;
+        opt.textContent = `${baseLabel} — en uso por ${usedBy.label}`;
+      } else {
+        opt.textContent = baseLabel;
+      }
+      if (d.id === selectedId) opt.selected = true;
+      sel.appendChild(opt);
+    }
+  }
+}
 
 export function renderDevicesTab(force = true) {
   if (!state.snapshot) return;
@@ -39,15 +138,15 @@ export function renderDevicesTab(force = true) {
     }
   }
 
-  fillSelect("dev-master", renders, b.master_output_device);
-  fillSelect("dev-mic-in", captures, b.mic_source_device);
-  fillSelect("dev-mic-out", renders, b.mic_virtual_render_device, "(Solo Sidetone / Sin cable virtual)");
+  const masterPool = renders.filter((d) => !isSonarDevice(d.name) || d.id === b.master_output_device);
+  const micInPool = captures.filter((d) => !isSonarDevice(d.name) || d.id === b.mic_source_device);
+
+  fillSelect("dev-master", masterPool, b.master_output_device);
+  fillSelect("dev-mic-in", micInPool, b.mic_source_device);
+  renderMicOutSelect(renders, b.master_output_device || "", b.mic_virtual_render_device || "", force);
 
   const busDevs = b.bus_devices || {};
-  fillSelect("dev-bus-game", renders, busDevs.game, "(Sin bus virtual — solo volumen)");
-  fillSelect("dev-bus-chat", renders, busDevs.chat, "(Sin bus virtual — solo volumen)");
-  fillSelect("dev-bus-media", renders, busDevs.media, "(Directo Flat — sin cable extra)");
-  fillSelect("dev-bus-aux", renders, busDevs.aux, "(Sin bus virtual — solo volumen)");
+  renderBusSelects(renders, b.master_output_device || "", b.mic_virtual_render_device || "", busDevs, force);
 
   renderFallbackPriorityUI(
     renders,
@@ -170,6 +269,37 @@ function removeFallbackItem(fieldKey, idx) {
 }
 
 export function bindDevicesEvents(onSyncAll) {
+  const assignWizBtn = document.getElementById("btn-bus-assign-wizard");
+  if (assignWizBtn) {
+    assignWizBtn.addEventListener("click", () => openSetupWizard({ forceFullMode: true }));
+  }
+
+  const refreshLiveBusSelects = () => {
+    if (!state.snapshot) return;
+    const renders = (state.snapshot.devices || []).filter((d) => d.direction === "render");
+    const masterId = document.getElementById("dev-master")?.value || "";
+    let micOutId = document.getElementById("dev-mic-out")?.value || "";
+    if (micOutId && micOutId === masterId) micOutId = "";
+    renderMicOutSelect(renders, masterId, micOutId, true);
+    const selections = {
+      game: document.getElementById("dev-bus-game")?.value || "",
+      chat: document.getElementById("dev-bus-chat")?.value || "",
+      media: document.getElementById("dev-bus-media")?.value || "",
+      aux: document.getElementById("dev-bus-aux")?.value || "",
+    };
+    for (const bus of BUS_SELECT_MAP) {
+      if (selections[bus.key] && (selections[bus.key] === masterId || selections[bus.key] === micOutId)) {
+        selections[bus.key] = "";
+      }
+    }
+    renderBusSelects(renders, masterId, micOutId, selections, true);
+  };
+
+  for (const id of ["dev-master", "dev-mic-out", "dev-bus-game", "dev-bus-chat", "dev-bus-media", "dev-bus-aux"]) {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("change", refreshLiveBusSelects);
+  }
+
   document.getElementById("btn-save-devices").addEventListener("click", async () => {
     const payload = {
       master_output_device: document.getElementById("dev-master").value,
@@ -186,6 +316,20 @@ export function bindDevicesEvents(onSyncAll) {
     onSyncAll(true);
     showToast("Dispositivos guardados y motor DSP reiniciado");
   });
+
+  const simpleSaveBtn = document.getElementById("btn-save-devices-simple");
+  if (simpleSaveBtn) {
+    simpleSaveBtn.addEventListener("click", async () => {
+      const payload = {
+        master_output_device: document.getElementById("dev-master").value,
+        mic_source_device: document.getElementById("dev-mic-in").value,
+        mic_virtual_render_device: document.getElementById("dev-mic-out").value,
+      };
+      state.snapshot = await api("POST", "/api/devices", payload);
+      onSyncAll(true);
+      showToast("Dispositivos guardados y motor DSP reiniciado");
+    });
+  }
 
   document.getElementById("dev-auto-fallback-toggle").addEventListener("change", async (ev) => {
     const val = ev.target.checked;
