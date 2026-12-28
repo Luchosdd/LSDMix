@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import ctypes
+from ctypes import wintypes
 import math
+import sys
 import threading
 import time
 from typing import Any, Callable
@@ -22,6 +25,28 @@ from lsdmix.engine_client import (
 )
 from lsdmix.sessions import list_audio_sessions
 from lsdmix.updates import CHANGELOG, check_for_updates
+
+
+def _is_pid_alive(pid: int) -> bool:
+    """Return True if a Windows process with `pid` is still running (STILL_ACTIVE)."""
+    if pid <= 0:
+        return False
+    if sys.platform != "win32":
+        return True
+    try:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=False)
+        h = k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        try:
+            code = wintypes.DWORD(0)
+            if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
+                return False
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return True
 
 
 def db_to_linear(db: float) -> float:
@@ -57,6 +82,7 @@ class LSDMixService:
         self._last_error: str | None = None
         self._update_status: dict[str, Any] | None = None
         self._telemetry_listeners: list[Callable[[dict[str, Any]], None]] = []
+        self._telemetry_consumers: set[str] = set()
         self._hotkeys = GlobalHotkeyManager(on_action=self._handle_hotkey_action)
 
     def add_telemetry_listener(self, cb: Callable[[dict[str, Any]], None]) -> None:
@@ -67,9 +93,24 @@ class LSDMixService:
         with self._lock:
             self._telemetry_listeners = [c for c in self._telemetry_listeners if c is not cb]
 
+    def set_telemetry_consumer(self, consumer: str, active: bool) -> None:
+        """Enable engine telemetry (80 ms) only while a visual UI or Flyout is open; pause (0 ms) in idle."""
+        with self._lock:
+            was_active = bool(self._telemetry_consumers)
+            if active:
+                self._telemetry_consumers.add(consumer)
+            else:
+                self._telemetry_consumers.discard(consumer)
+            now_active = bool(self._telemetry_consumers)
+            eng = self._engine if self._engine_running else None
+            if eng is not None and (now_active != was_active or active):
+                eng.set_telemetry_rate(80 if now_active else 0)
+                if not now_active and consumer == "ws":
+                    eng.send_command({"cmd": "mic_test", "action": "release_idle"})
+
     def refresh_devices(self) -> list[dict[str, Any]]:
         try:
-            devs = list_audio_devices(DEFAULT_ENGINE_BIN)
+            devs = self._fetch_devices()
         except Exception as exc:
             self._last_error = f"Error enumerando dispositivos: {exc}"
             return self._devices_cache
@@ -163,8 +204,24 @@ class LSDMixService:
         }
 
     def start(self) -> None:
-        self.refresh_devices()
-        self.restart_engine()
+        # Warm start fast-path: if saved bindings exist, spawn lsdmix-engine ONCE and fetch
+        # devices over its live stdio pipe instead of spawning --list-devices + --probe-engines first.
+        has_saved_master = bool(self.store.state.get("devices", {}).get("master_output_device"))
+        if has_saved_master:
+            with self._lock:
+                self._engine_capabilities = probe_engine_capabilities(
+                    DEFAULT_ENGINE_BIN,
+                    self.store.state.get("mic_dsp", {}).get("nvidia_dll_path"),
+                )
+            self.restart_engine()
+            if self._engine_running:
+                self.refresh_devices()
+            else:
+                self.refresh_devices()
+                self.restart_engine()
+        else:
+            self.refresh_devices()
+            self.restart_engine()
         hk = self.store.state.get("hotkeys", {})
         self._hotkeys.start(bool(hk.get("enabled", False)), dict(hk.get("bindings", {})))
         self._stop_event.clear()
@@ -178,6 +235,7 @@ class LSDMixService:
                 name="LSDMixUpdateCheck",
                 daemon=True,
             ).start()
+        self._emit_event({"type": "state", "data": self.get_snapshot()})
 
     def _auto_check_updates_once(self) -> None:
         if self._stop_event.wait(4.0):
@@ -219,6 +277,8 @@ class LSDMixService:
                 client.start(timeout=12.0)
                 self._engine = client
                 self._engine_running = True
+                if self._telemetry_consumers:
+                    client.set_telemetry_rate(80)
             except Exception as exc:
                 self._last_error = str(exc)
                 self._engine_running = False
@@ -254,10 +314,23 @@ class LSDMixService:
                 # Every ~3 seconds, poll connected hardware (always updates UI; auto-switches when enabled)
                 if tick % 2 == 0:
                     self._check_hardware_fallback()
+
+                # Every ~30 seconds, prune exited PIDs from _routed_originals so it never grows unbounded
+                if tick > 0 and tick % 20 == 0:
+                    self._prune_dead_routed_pids()
             except Exception:
                 pass
             tick += 1
             self._stop_event.wait(1.5)
+
+    def _prune_dead_routed_pids(self) -> None:
+        with self._lock:
+            pids = list(self._routed_originals.keys())
+        dead = [pid for pid in pids if not _is_pid_alive(pid)]
+        if dead:
+            with self._lock:
+                for pid in dead:
+                    self._routed_originals.pop(pid, None)
 
     def _remember_device_names_locked(self, devs: list[dict[str, Any]]) -> bool:
         name_map: dict[str, str] = self.store.state.setdefault("device_names", {})
@@ -750,6 +823,8 @@ class LSDMixService:
         with self._lock:
             if self.store.state["settings"].get("restore_routes_on_exit", True):
                 for pid, prev_ep in list(self._routed_originals.items()):
+                    if not _is_pid_alive(pid):
+                        continue
                     try:
                         self._router.set_process_render_endpoint(pid, prev_ep)
                     except Exception:

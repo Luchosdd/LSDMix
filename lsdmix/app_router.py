@@ -122,6 +122,9 @@ class WindowsAppRouter:
     def _init_factory(self) -> None:
         # RO_INIT_MULTITHREADED = 1 (ignore RPC_E_CHANGED_MODE = 0x80010106)
         self._combase.RoInitialize(1)
+        self._set_fn: Any = None
+        self._get_fn: Any = None
+        self._rel_fn: Any = None
         cls_name = "Windows.Media.Internal.AudioPolicyConfig"
         hs_cls = self._create_hstring(cls_name)
         try:
@@ -134,6 +137,23 @@ class WindowsAppRouter:
             hr = self._combase.RoGetActivationFactory(hs_cls, byref(iid), byref(factory))
             if hr >= 0 and factory.value:
                 self._factory = factory
+                self._set_fn = self._vtable_func(
+                    VTBL_SET_PERSISTED_ENDPOINT,
+                    HRESULT,
+                    c_uint32,
+                    c_int,
+                    c_int,
+                    c_void_p,
+                )
+                self._get_fn = self._vtable_func(
+                    VTBL_GET_PERSISTED_ENDPOINT,
+                    HRESULT,
+                    c_uint32,
+                    c_int,
+                    c_int,
+                    POINTER(c_void_p),
+                )
+                self._rel_fn = self._vtable_func(VTBL_RELEASE, c_ulong)
         finally:
             self._delete_hstring(hs_cls)
 
@@ -151,17 +171,8 @@ class WindowsAppRouter:
 
     def set_process_render_endpoint(self, pid: int, endpoint_id: str | None) -> bool:
         """Route ``pid`` audio playback to ``endpoint_id`` (or reset to Windows default if None/empty)."""
-        if not self.available or pid <= 0:
+        if not self.available or not self._set_fn or pid <= 0:
             return False
-
-        set_fn = self._vtable_func(
-            VTBL_SET_PERSISTED_ENDPOINT,
-            HRESULT,
-            c_uint32,
-            c_int,
-            c_int,
-            c_void_p,
-        )
 
         hs_dev = c_void_p(None)
         if endpoint_id:
@@ -169,27 +180,19 @@ class WindowsAppRouter:
             hs_dev = self._create_hstring(full_path)
 
         try:
-            hr_console = set_fn(self._factory, pid, E_RENDER, E_CONSOLE, hs_dev)
-            hr_multi = set_fn(self._factory, pid, E_RENDER, E_MULTIMEDIA, hs_dev)
+            hr_console = self._set_fn(self._factory, pid, E_RENDER, E_CONSOLE, hs_dev)
+            hr_multi = self._set_fn(self._factory, pid, E_RENDER, E_MULTIMEDIA, hs_dev)
             return hr_console >= 0 and hr_multi >= 0
         finally:
             self._delete_hstring(hs_dev)
 
     def get_process_render_endpoint(self, pid: int) -> str | None:
         """Return currently persisted render MMDevice ID for ``pid`` (or None if using default)."""
-        if not self.available or pid <= 0:
+        if not self.available or not self._get_fn or pid <= 0:
             return None
 
-        get_fn = self._vtable_func(
-            VTBL_GET_PERSISTED_ENDPOINT,
-            HRESULT,
-            c_uint32,
-            c_int,
-            c_int,
-            POINTER(c_void_p),
-        )
         hs_out = c_void_p(None)
-        hr = get_fn(self._factory, pid, E_RENDER, E_MULTIMEDIA, byref(hs_out))
+        hr = self._get_fn(self._factory, pid, E_RENDER, E_MULTIMEDIA, byref(hs_out))
         if hr < 0 or not hs_out.value:
             return None
         try:
@@ -206,9 +209,12 @@ class WindowsAppRouter:
 
     def close(self) -> None:
         if self.available:
-            rel_fn = self._vtable_func(VTBL_RELEASE, c_ulong)
-            rel_fn(self._factory)
+            if self._rel_fn:
+                self._rel_fn(self._factory)
             self._factory = c_void_p(None)
+            self._set_fn = None
+            self._get_fn = None
+            self._rel_fn = None
 
     def __del__(self) -> None:
         try:

@@ -286,7 +286,10 @@ def create_app(
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:
         await ws.accept()
+        was_empty = len(clients) == 0
         clients.add(ws)
+        if was_empty:
+            service.set_telemetry_consumer("ws", True)
         try:
             await ws.send_json({"type": "state", "data": service.get_snapshot()})
             while True:
@@ -311,6 +314,8 @@ def create_app(
             pass
         finally:
             clients.discard(ws)
+            if not clients:
+                service.set_telemetry_consumer("ws", False)
 
     if UI_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(UI_DIR)), name="static")

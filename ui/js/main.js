@@ -16,7 +16,7 @@ import {
   renderUpdateStatus,
   runManualUpdateCheck,
 } from "./settings.js";
-import { api, dbToPct, preloadAllChannelPresets, showToast, state } from "./state.js";
+import { api, dbToPct, loadPresetsForChannel, preloadAllChannelPresets, showToast, state } from "./state.js";
 import { bindWizardEvents, openSetupWizard } from "./wizard.js";
 
 let lastTelemetryEngine = null;
@@ -313,7 +313,6 @@ function bindGlobalEvents() {
 
 async function bootstrap() {
   bindGlobalEvents();
-  await preloadAllChannelPresets();
   state.snapshot = await api("GET", "/api/state");
   syncUIWithSnapshot(true);
   if (state.snapshot?.settings && state.snapshot.settings.onboarding_completed === false) {
@@ -325,6 +324,16 @@ async function bootstrap() {
     openWhatsNewModal();
   }
   connectWebSocket();
+
+  // Load preset catalogs asynchronously after first paint so startup UI appears immediately
+  const isSimple = Boolean(state.snapshot?.settings?.simple_mode);
+  const preloadPromise = isSimple ? loadPresetsForChannel("mic") : preloadAllChannelPresets();
+  preloadPromise
+    .then(() => {
+      if (state.activeTab === "mixer") syncMixerDOM();
+      else if (state.activeTab === "mic") renderMicTab(renderHeaderStatus);
+    })
+    .catch(() => {});
 }
 
 bootstrap();

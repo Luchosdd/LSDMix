@@ -52,6 +52,16 @@ $ErrorActionPreference = "Continue"
     --hidden-import "uvicorn.lifespan.on" `
     --hidden-import "webview.platforms.winforms" `
     --hidden-import "webview.platforms.edgechromium" `
+    --exclude-module "PIL._avif" `
+    --exclude-module "PIL._webp" `
+    --exclude-module "PIL._imagingft" `
+    --exclude-module "PIL._imagingcms" `
+    --exclude-module "PIL._imagingmorph" `
+    --exclude-module "watchfiles" `
+    --exclude-module "yaml" `
+    --exclude-module "dotenv" `
+    --exclude-module "pytest" `
+    --exclude-module "unittest" `
     "run.py"
 $pyiRc = $LASTEXITCODE
 $ErrorActionPreference = $prevEap
@@ -67,7 +77,16 @@ Copy-Item (Join-Path $PSScriptRoot "LICENSE") (Join-Path $OutDir "LICENSE")
 Copy-Item (Join-Path $PSScriptRoot "README.md") (Join-Path $OutDir "README.md")
 
 Copy-Item -Recurse (Join-Path $PSScriptRoot "ui") (Join-Path $OutDir "ui")
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $OutDir "ui\assets\lsdmix_brand.jpg")
 Copy-Item -Recurse (Join-Path $PSScriptRoot "models") (Join-Path $OutDir "models")
+
+# Trim unused heavy Pillow binary codecs if pulled by PyInstaller's hook
+$PilInternal = Join-Path $OutDir "_internal\PIL"
+if (Test-Path $PilInternal) {
+    Get-ChildItem $PilInternal -File | Where-Object {
+        $_.Name -match '^(_avif|_webp|_imagingft|_imagingcms|_imagingmorph)\.'
+    } | Remove-Item -Force -ErrorAction SilentlyContinue
+}
 
 $PresetsOut = Join-Path $OutDir "presets"
 New-Item -ItemType Directory -Force -Path $PresetsOut | Out-Null

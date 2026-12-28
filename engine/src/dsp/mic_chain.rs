@@ -272,7 +272,7 @@ pub struct MicChain {
 impl MicChain {
     pub fn new(initial_config: MicDspConfig) -> Self {
         let (denoiser, fallback_note) = instantiate_denoiser(&initial_config);
-        let silero = if initial_config.silero_vad_enabled {
+        let silero = if initial_config.gate_enabled && initial_config.silero_vad_enabled {
             SileroVad::try_new().ok()
         } else {
             None
@@ -346,9 +346,10 @@ impl MicChain {
             }
         }
 
-        if cfg.silero_vad_enabled && self.silero.is_none() {
+        let want_silero = cfg.gate_enabled && cfg.silero_vad_enabled;
+        if want_silero && self.silero.is_none() {
             self.silero = SileroVad::try_new().ok();
-        } else if !cfg.silero_vad_enabled {
+        } else if !want_silero {
             self.silero = None;
         }
 
@@ -413,9 +414,9 @@ impl MicChain {
             *s = s.clamp(-0.999, 0.999);
         }
 
-        // Stage 0: Optional Silero VAD v5 neural speech detector on raw 48 kHz voice
+        // Stage 0: Optional Silero VAD v5 neural speech detector (only needed when Noise Gate is ON)
         let mut silero_prob = None;
-        if self.config.silero_vad_enabled {
+        if self.config.gate_enabled && self.config.silero_vad_enabled {
             if let Some(vad) = self.silero.as_mut() {
                 silero_prob = Some(vad.update_48k(&self.df_in));
             }

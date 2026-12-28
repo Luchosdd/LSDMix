@@ -342,6 +342,61 @@ class Phase4UpdatesAndDiagnosticsTests(unittest.TestCase):
 
             svc.stop()
 
+    def test_phase1_telemetry_consumer_gating_and_local_probe(self) -> None:
+        from lsdmix.engine_client import probe_engine_capabilities
+
+        # Pure-Python probe should succeed cleanly in <50 ms without spawning any subprocess
+        with mock.patch("subprocess.check_output") as mocked_subproc:
+            caps = probe_engine_capabilities()
+            mocked_subproc.assert_not_called()
+        self.assertIn("rnnoise", caps)
+        self.assertIn("deepfilternet3", caps)
+        self.assertIn("dpdfnet", caps)
+        self.assertIn("silero_vad", caps)
+        self.assertIn("nvidia_maxine", caps)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = ConfigStore(state_path=Path(tmpdir) / "state.json")
+            svc = LSDMixService(store=store)
+            cmds: list[dict] = []
+
+            class _FakeEngine:
+                latest_telemetry: dict = {}
+
+                def set_telemetry_rate(self, interval_ms: int) -> None:
+                    cmds.append({"cmd": "set_telemetry_rate", "interval_ms": interval_ms})
+
+                def send_command(self, payload: dict) -> None:
+                    cmds.append(payload)
+
+                def stop(self) -> None:
+                    pass
+
+            svc._engine = _FakeEngine()  # type: ignore[assignment]
+            svc._engine_running = True
+
+            # Consumer 1 ("ws") activates telemetry (80 ms)
+            svc.set_telemetry_consumer("ws", True)
+            self.assertEqual(cmds[-1], {"cmd": "set_telemetry_rate", "interval_ms": 80})
+
+            # Consumer 2 ("flyout") keeps telemetry active
+            svc.set_telemetry_consumer("flyout", True)
+            svc.set_telemetry_consumer("flyout", False)
+            # Still active because "ws" is connected -> must NOT pause yet
+            self.assertNotEqual(cmds[-1], {"cmd": "set_telemetry_rate", "interval_ms": 0})
+
+            # Last consumer ("ws") disconnects -> pauses telemetry (0 ms) and releases idle mic test buffer
+            svc.set_telemetry_consumer("ws", False)
+            self.assertIn({"cmd": "set_telemetry_rate", "interval_ms": 0}, cmds)
+            self.assertEqual(cmds[-1], {"cmd": "mic_test", "action": "release_idle"})
+
+            # Dead PID pruning
+            svc._routed_originals[9999999] = "old-ep"
+            svc._prune_dead_routed_pids()
+            self.assertNotIn(9999999, svc._routed_originals)
+
+            svc.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

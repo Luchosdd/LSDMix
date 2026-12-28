@@ -196,6 +196,19 @@ impl DriftQueue {
         }
 
         let step = self.effective_speed();
+        if from_gain <= 1e-6 && to_gain <= 1e-6 {
+            // Fast-path for steady-state muted bus: advance position without Hermite cubic math
+            let advance = step * (out_frames as f64);
+            let avail = self.available_source_frames();
+            if advance + 3.0 >= avail {
+                self.hold();
+            } else {
+                self.position += advance;
+                self.release_consumed();
+                self.last_out = [0.0; 2];
+            }
+            return 0;
+        }
         let inv_frames = 1.0 / (out_frames as f32);
         let mut written = 0;
 

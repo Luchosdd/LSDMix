@@ -589,8 +589,16 @@ impl RunningEngine {
             },
             "cancel" => {
                 rec.samples.clear();
+                rec.samples.shrink_to_fit();
                 rec.play_pos = 0.0;
                 rec.phase = MicTestPhase::Idle;
+            }
+            "release_idle" => {
+                if rec.phase == MicTestPhase::Idle && !rec.samples.is_empty() {
+                    rec.samples.clear();
+                    rec.samples.shrink_to_fit();
+                    rec.play_pos = 0.0;
+                }
             }
             other => return Err(format!("Unknown mic_test action: {other}")),
         }
@@ -786,12 +794,21 @@ fn run_bus_loopback_worker(
             }
 
             if let Some(ref ev) = event_handle {
-                let _ = ev.wait_for_event(15);
+                let _ = ev.wait_for_event(120);
             } else {
-                thread::sleep(Duration::from_millis(4));
+                thread::sleep(Duration::from_millis(8));
             }
 
             let mut stream_err = false;
+            let is_muted = bridge.muted.load(Ordering::Relaxed);
+            if is_muted {
+                bridge.rms_db_bits.store((-96.0_f32).to_bits(), Ordering::Relaxed);
+                if let Ok(mut q) = bridge.queue.try_lock() {
+                    if !q.is_buffering() {
+                        q.hold();
+                    }
+                }
+            }
             loop {
                 match capture.get_next_packet_size() {
                     Ok(Some(0)) | Ok(None) => break,
@@ -802,6 +819,9 @@ fn run_bus_loopback_worker(
                         }
                         match capture.read_from_device(&mut raw_bytes[..needed_bytes]) {
                             Ok((read_frames, _info)) if read_frames > 0 => {
+                                if is_muted {
+                                    continue;
+                                }
                                 let actual_bytes = (read_frames as usize) * blockalign;
                                 bytes_to_f32_vec(&raw_bytes[..actual_bytes], &mut samples);
 
@@ -1136,7 +1156,7 @@ fn run_mic_pipeline(
                 }
             }
 
-            match pcm_rx.recv_timeout(Duration::from_millis(25)) {
+            match pcm_rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(chunk) => {
                     chain.process_mono_48k(&chunk, &mut out_mono);
                     if !out_mono.is_empty() {

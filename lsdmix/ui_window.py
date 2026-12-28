@@ -21,7 +21,9 @@ def _ensure_stdio() -> None:
 
         log_dir = get_app_root() / "data"
         log_dir.mkdir(parents=True, exist_ok=True)
-        log_file = open(log_dir / "lsdmix-ui.log", "a", encoding="utf-8", buffering=1)
+        log_path = log_dir / "lsdmix-ui.log"
+        mode = "w" if (log_path.exists() and log_path.stat().st_size > 1_000_000) else "a"
+        log_file = open(log_path, mode, encoding="utf-8", buffering=1)
     except Exception:
         log_file = open(os.devnull, "w", encoding="utf-8")
     if sys.stdout is None:

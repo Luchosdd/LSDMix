@@ -63,6 +63,9 @@ enum ControlCommand {
     SetSessionVolumes {
         volumes: HashMap<String, (f32, bool)>,
     },
+    SetTelemetryRate {
+        interval_ms: u64,
+    },
     Ping,
     Quit,
 }
@@ -160,92 +163,119 @@ fn main() {
             let _ = tx.send(r#"{"cmd":"quit"}"#.to_string());
         });
 
+        let mut telemetry_interval_ms: u64 = 0;
+
         loop {
-            match rx.recv_timeout(Duration::from_millis(200)) {
-                Ok(line) => {
-                    let trimmed = line.trim();
-                    if trimmed.is_empty() {
-                        continue;
+            let next_msg = if telemetry_interval_ms == 0 {
+                match rx.recv() {
+                    Ok(line) => Some(line),
+                    Err(_) => break,
+                }
+            } else {
+                match rx.recv_timeout(Duration::from_millis(telemetry_interval_ms)) {
+                    Ok(line) => Some(line),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        let snap = engine.snapshot_telemetry();
+                        emit_json(json!({
+                            "event": "telemetry",
+                            "data": snap
+                        }));
+                        None
                     }
-                    match serde_json::from_str::<ControlCommand>(trimmed) {
-                        Ok(cmd) => match cmd {
-                            ControlCommand::SetBusPreset { bus, preset } => {
-                                let name = preset.name.clone();
-                                match engine.set_bus_preset(&bus, preset) {
-                                    Ok(()) => emit_json(json!({"event": "ack", "cmd": "set_bus_preset", "bus": bus, "preset": name})),
-                                    Err(e) => emit_json(json!({"event": "error", "message": e})),
-                                }
-                            }
-                            ControlCommand::SetBusVolume { bus, volume, muted } => {
-                                match engine.set_bus_volume(&bus, volume, muted) {
-                                    Ok(()) => emit_json(json!({"event": "ack", "cmd": "set_bus_volume", "bus": bus, "volume": volume})),
-                                    Err(e) => emit_json(json!({"event": "error", "message": e})),
-                                }
-                            }
-                            ControlCommand::SetMasterVolume { volume, muted } => {
-                                engine.set_master_volume(volume, muted);
-                                emit_json(json!({"event": "ack", "cmd": "set_master_volume", "volume": volume}));
-                            }
-                            ControlCommand::SetChatmix { balance } => {
-                                engine.set_chatmix(balance);
-                                emit_json(json!({"event": "ack", "cmd": "set_chatmix", "balance": balance}));
-                            }
-                            ControlCommand::SetMicConfig { config } => {
-                                match engine.set_mic_config(config) {
-                                    Ok(()) => emit_json(json!({"event": "ack", "cmd": "set_mic_config"})),
-                                    Err(e) => emit_json(json!({"event": "error", "message": e})),
-                                }
-                            }
-                            ControlCommand::SetSidetone { enabled, volume } => {
-                                match engine.set_sidetone(enabled, volume) {
-                                    Ok(()) => emit_json(json!({"event": "ack", "cmd": "set_sidetone", "enabled": enabled})),
-                                    Err(e) => emit_json(json!({"event": "error", "message": e})),
-                                }
-                            }
-                            ControlCommand::MicTest { action, duration_sec } => {
-                                match engine.mic_test_action(&action, duration_sec) {
-                                    Ok(()) => emit_json(json!({"event": "ack", "cmd": "mic_test", "action": action})),
-                                    Err(e) => emit_json(json!({"event": "error", "message": e})),
-                                }
-                            }
-                            ControlCommand::ListSessions => {
-                                match list_audio_sessions() {
-                                    Ok(list) => emit_json(json!({"event": "sessions", "data": list})),
-                                    Err(e) => emit_json(json!({"event": "error", "message": e})),
-                                }
-                            }
-                            ControlCommand::ListDevices => {
-                                match list_audio_endpoints() {
-                                    Ok(list) => emit_json(json!({"event": "devices", "data": list})),
-                                    Err(e) => emit_json(json!({"event": "error", "message": e})),
-                                }
-                            }
-                            ControlCommand::SetSessionVolumes { volumes } => {
-                                match apply_session_volumes(&volumes) {
-                                    Ok(()) => emit_json(json!({"event": "ack", "cmd": "set_session_volumes"})),
-                                    Err(e) => emit_json(json!({"event": "error", "message": e})),
-                                }
-                            }
-                            ControlCommand::Ping => {
-                                emit_json(json!({"event": "pong"}));
-                            }
-                            ControlCommand::Quit => {
-                                break;
-                            }
-                        },
-                        Err(e) => {
-                            emit_json(json!({"event": "error", "message": format!("Bad command JSON: {e}")}));
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            };
+
+            let Some(line) = next_msg else {
+                continue;
+            };
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<ControlCommand>(trimmed) {
+                Ok(cmd) => match cmd {
+                    ControlCommand::SetBusPreset { bus, preset } => {
+                        let name = preset.name.clone();
+                        match engine.set_bus_preset(&bus, preset) {
+                            Ok(()) => emit_json(json!({"event": "ack", "cmd": "set_bus_preset", "bus": bus, "preset": name})),
+                            Err(e) => emit_json(json!({"event": "error", "message": e})),
                         }
                     }
+                    ControlCommand::SetBusVolume { bus, volume, muted } => {
+                        match engine.set_bus_volume(&bus, volume, muted) {
+                            Ok(()) => emit_json(json!({"event": "ack", "cmd": "set_bus_volume", "bus": bus, "volume": volume})),
+                            Err(e) => emit_json(json!({"event": "error", "message": e})),
+                        }
+                    }
+                    ControlCommand::SetMasterVolume { volume, muted } => {
+                        engine.set_master_volume(volume, muted);
+                        emit_json(json!({"event": "ack", "cmd": "set_master_volume", "volume": volume}));
+                    }
+                    ControlCommand::SetChatmix { balance } => {
+                        engine.set_chatmix(balance);
+                        emit_json(json!({"event": "ack", "cmd": "set_chatmix", "balance": balance}));
+                    }
+                    ControlCommand::SetMicConfig { config } => {
+                        match engine.set_mic_config(config) {
+                            Ok(()) => emit_json(json!({"event": "ack", "cmd": "set_mic_config"})),
+                            Err(e) => emit_json(json!({"event": "error", "message": e})),
+                        }
+                    }
+                    ControlCommand::SetSidetone { enabled, volume } => {
+                        match engine.set_sidetone(enabled, volume) {
+                            Ok(()) => emit_json(json!({"event": "ack", "cmd": "set_sidetone", "enabled": enabled})),
+                            Err(e) => emit_json(json!({"event": "error", "message": e})),
+                        }
+                    }
+                    ControlCommand::MicTest { action, duration_sec } => {
+                        match engine.mic_test_action(&action, duration_sec) {
+                            Ok(()) => emit_json(json!({"event": "ack", "cmd": "mic_test", "action": action})),
+                            Err(e) => emit_json(json!({"event": "error", "message": e})),
+                        }
+                    }
+                    ControlCommand::ListSessions => {
+                        match list_audio_sessions() {
+                            Ok(list) => emit_json(json!({"event": "sessions", "data": list})),
+                            Err(e) => emit_json(json!({"event": "error", "message": e})),
+                        }
+                    }
+                    ControlCommand::ListDevices => {
+                        match list_audio_endpoints() {
+                            Ok(list) => emit_json(json!({"event": "devices", "data": list})),
+                            Err(e) => emit_json(json!({"event": "error", "message": e})),
+                        }
+                    }
+                    ControlCommand::SetSessionVolumes { volumes } => {
+                        match apply_session_volumes(&volumes) {
+                            Ok(()) => emit_json(json!({"event": "ack", "cmd": "set_session_volumes"})),
+                            Err(e) => emit_json(json!({"event": "error", "message": e})),
+                        }
+                    }
+                    ControlCommand::SetTelemetryRate { interval_ms } => {
+                        telemetry_interval_ms = if interval_ms == 0 {
+                            0
+                        } else {
+                            interval_ms.clamp(30, 1000)
+                        };
+                        if telemetry_interval_ms > 0 {
+                            let snap = engine.snapshot_telemetry();
+                            emit_json(json!({
+                                "event": "telemetry",
+                                "data": snap
+                            }));
+                        }
+                    }
+                    ControlCommand::Ping => {
+                        emit_json(json!({"event": "pong"}));
+                    }
+                    ControlCommand::Quit => {
+                        break;
+                    }
+                },
+                Err(e) => {
+                    emit_json(json!({"event": "error", "message": format!("Bad command JSON: {e}")}));
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    let snap = engine.snapshot_telemetry();
-                    emit_json(json!({
-                        "event": "telemetry",
-                        "data": snap
-                    }));
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
 

@@ -34,7 +34,9 @@ def _ensure_stdio_for_pythonw() -> None:
     try:
         log_dir = get_app_root() / "data"
         log_dir.mkdir(parents=True, exist_ok=True)
-        log_file = open(log_dir / "lsdmix.log", "a", encoding="utf-8", buffering=1)
+        log_path = log_dir / "lsdmix.log"
+        mode = "w" if (log_path.exists() and log_path.stat().st_size > 1_000_000) else "a"
+        log_file = open(log_path, mode, encoding="utf-8", buffering=1)
     except Exception:
         log_file = open(os.devnull, "w", encoding="utf-8")
     if sys.stdout is None:
@@ -162,9 +164,6 @@ class LSDMixApplication:
             except Exception:
                 pass
 
-        self.service.start()
-        self._flyout.start()
-
         uv_cfg = uvicorn.Config(
             self.app,
             host=self.host,
@@ -176,6 +175,9 @@ class LSDMixApplication:
         self._uvicorn_server = uvicorn.Server(uv_cfg)
         srv_thread = threading.Thread(target=self._uvicorn_server.run, daemon=True)
         srv_thread.start()
+
+        self._flyout.start()
+        self.service.start()
 
         should_open_ui = self.open_ui_on_start and not bool(
             self.service.store.state.get("settings", {}).get("start_minimized", False)

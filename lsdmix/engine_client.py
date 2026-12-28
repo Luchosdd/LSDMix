@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -56,11 +57,68 @@ def list_audio_devices(engine_bin: Path = DEFAULT_ENGINE_BIN) -> list[dict[str, 
     return json.loads(out)
 
 
+def _resolve_model_file(filename: str) -> Path | None:
+    """Locate a bundled ONNX model file in <app_root>/models (or LSDMIX_MODELS_DIR)."""
+    candidates: list[Path] = []
+    env_dir = os.environ.get("LSDMIX_MODELS_DIR", "").strip()
+    if env_dir:
+        candidates.append(Path(env_dir) / filename)
+    candidates.append(PROJECT_ROOT / "models" / filename)
+    for p in candidates:
+        if p.is_file():
+            return p
+    return None
+
+
+def _probe_nvidia_sdk_local(custom_dll_path: str | None = None) -> dict[str, Any]:
+    """Probe NVIDIA Maxine AFX SDK DLL & TensorRT model packages directly in Python (<1 ms)."""
+    dll_path: Path | None = None
+    if custom_dll_path and custom_dll_path.strip():
+        pb = Path(custom_dll_path.strip())
+        if pb.is_file():
+            dll_path = pb
+        elif (pb / "NVAudioEffects.dll").is_file():
+            dll_path = pb / "NVAudioEffects.dll"
+
+    if dll_path is None:
+        dirs: list[Path] = []
+        env_dir = os.environ.get("NVAFX_SDK_DIR", "").strip()
+        if env_dir:
+            dirs.append(Path(env_dir))
+        dirs.extend(
+            [
+                Path(r"C:\Program Files\NVIDIA Corporation\NVIDIA Audio Effects SDK"),
+                Path(r"C:\Program Files\NVIDIA Corporation\NVIDIA Broadcast"),
+                PROJECT_ROOT / "nvafx",
+            ]
+        )
+        for d in dirs:
+            cand = d / "NVAudioEffects.dll"
+            if cand.is_file():
+                dll_path = cand
+                break
+
+    if dll_path is None:
+        return {"available": False, "dll_path": None, "available_effects": []}
+
+    models_dir = dll_path.parent / "models"
+    effects = [
+        eff
+        for eff in ("denoiser", "dereverb_denoiser", "studio_voice")
+        if (models_dir / f"{eff}_48k.trtpkg").is_file()
+    ]
+    return {
+        "available": bool(effects),
+        "dll_path": str(dll_path),
+        "available_effects": effects,
+    }
+
+
 def probe_engine_capabilities(
     engine_bin: Path = DEFAULT_ENGINE_BIN,
     nvidia_dll_path: str | None = None,
 ) -> dict[str, Any]:
-    """Probe available denoiser engines and local ONNX / NVIDIA SDK files."""
+    """Probe available denoiser engines and local ONNX / NVIDIA SDK files in-process (0 subprocesses)."""
     if not engine_bin.exists():
         return {
             "rnnoise": True,
@@ -69,26 +127,13 @@ def probe_engine_capabilities(
             "silero_vad": False,
             "nvidia_maxine": {"available": False, "dll_path": None, "available_effects": []},
         }
-    cmd = [str(engine_bin), "--probe-engines"]
-    if nvidia_dll_path:
-        cmd.append(nvidia_dll_path)
-    try:
-        out = subprocess.check_output(
-            cmd,
-            text=True,
-            encoding="utf-8",
-            timeout=4.0,
-            creationflags=_NO_WINDOW,
-        )
-        return json.loads(out)
-    except Exception:
-        return {
-            "rnnoise": True,
-            "deepfilternet3": True,
-            "dpdfnet": False,
-            "silero_vad": False,
-            "nvidia_maxine": {"available": False, "dll_path": None, "available_effects": []},
-        }
+    return {
+        "rnnoise": True,
+        "deepfilternet3": True,
+        "dpdfnet": _resolve_model_file("dpdfnet2_48khz_hr.onnx") is not None,
+        "silero_vad": _resolve_model_file("silero_vad.onnx") is not None,
+        "nvidia_maxine": _probe_nvidia_sdk_local(nvidia_dll_path),
+    }
 
 
 class LSDMixEngineClient:
@@ -250,6 +295,9 @@ class LSDMixEngineClient:
         if volume is not None:
             payload["volume"] = volume
         self.send_command(payload)
+
+    def set_telemetry_rate(self, interval_ms: int) -> None:
+        self.send_command({"cmd": "set_telemetry_rate", "interval_ms": max(0, int(interval_ms))})
 
     def stop(self) -> None:
         if self._proc:

@@ -245,6 +245,7 @@ class QuickVolumeFlyout:
         self._toggle_lock = threading.Lock()
         self._last_tel: dict[str, Any] = {}
         self._state_dirty = False
+        self._tk_root: Any = None
 
     def start(self) -> None:
         if self._running:
@@ -254,19 +255,32 @@ class QuickVolumeFlyout:
         self._thread = threading.Thread(target=self._run_tk, name="LSDMixFlyoutTk", daemon=True)
         self._thread.start()
 
+    def _wake_tk(self) -> None:
+        root = self._tk_root
+        if root is not None:
+            try:
+                root.event_generate("<<LSDMixWake>>", when="tail")
+            except Exception:
+                pass
+
     def stop(self) -> None:
         if not self._running:
             return
         self._running = False
+        self.service.set_telemetry_consumer("flyout", False)
         self.service.remove_telemetry_listener(self._on_telemetry)
         self._cmd_q.put("quit")
+        self._wake_tk()
 
     def _on_telemetry(self, payload: dict[str, Any]) -> None:
         ptype = payload.get("type")
         if ptype == "telemetry":
-            self._last_tel = payload.get("data") or {}
+            if self._visible:
+                self._last_tel = payload.get("data") or {}
         elif ptype == "state":
             self._state_dirty = True
+            if self._visible:
+                self._wake_tk()
 
     def toggle(self) -> None:
         """Single-click or double-click safe toggle (450ms debounce prevents double-click glitch)."""
@@ -276,12 +290,15 @@ class QuickVolumeFlyout:
                 return
             self._last_toggle_ts = now
         self._cmd_q.put("toggle")
+        self._wake_tk()
 
     def show(self) -> None:
         self._cmd_q.put("show")
+        self._wake_tk()
 
     def hide(self) -> None:
         self._cmd_q.put("hide")
+        self._wake_tk()
 
     def _run_tk(self) -> None:
         import tkinter as tk
@@ -290,6 +307,7 @@ class QuickVolumeFlyout:
         th = [FLYOUT_THEMES.get(cur_theme_id[0], FLYOUT_THEMES["obsidian"])]
 
         root = tk.Tk()
+        self._tk_root = root
         root.title(FLYOUT_TITLE)
         root.overrideredirect(True)
         root.attributes("-topmost", True)
@@ -739,6 +757,16 @@ class QuickVolumeFlyout:
             x1, y1, x2, y2 = self._win_rect
             return not (x1 <= pt.x <= x2 and y1 <= pt.y <= y2)
 
+        tick_after_id: list[str | None] = [None]
+
+        def _cancel_tick() -> None:
+            if tick_after_id[0] is not None:
+                try:
+                    root.after_cancel(tick_after_id[0])
+                except Exception:
+                    pass
+                tick_after_id[0] = None
+
         def _show_now() -> None:
             _position_window()
             _sync_from_service()
@@ -759,27 +787,34 @@ class QuickVolumeFlyout:
             root.focus_force()
             self._visible = True
             self._shown_at = time.monotonic()
+            self.service.set_telemetry_consumer("flyout", True)
             for ch in CHANNELS:
                 last_vu[ch["id"]] = -1.0
                 _draw_channel_slider(ch["id"])
             _draw_chatmix()
+            _cancel_tick()
+            tick_after_id[0] = root.after(25, _visible_tick)
 
         def _hide_now() -> None:
             if not self._visible:
                 return
             self._visible = False
             dragging[0] = None
+            _cancel_tick()
+            self.service.set_telemetry_consumer("flyout", False)
             root.withdraw()
 
         root.bind("<Escape>", lambda _e: _hide_now())
 
-        def _tick() -> None:
+        def _process_commands(_ev: Any = None) -> bool:
             try:
                 while True:
                     cmd = self._cmd_q.get_nowait()
                     if cmd == "quit":
+                        _cancel_tick()
+                        self._tk_root = None
                         root.destroy()
-                        return
+                        return False
                     elif cmd == "toggle":
                         if self._visible:
                             _hide_now()
@@ -800,38 +835,47 @@ class QuickVolumeFlyout:
                     want_theme = str(self.service.store.state.get("settings", {}).get("theme", "obsidian"))
                     if want_theme != cur_theme_id[0]:
                         _apply_theme(want_theme)
+            return True
+
+        def _visible_tick() -> None:
+            tick_after_id[0] = None
+            if not _process_commands():
+                return
+            if not self._visible:
+                return
+
+            elapsed = time.monotonic() - self._shown_at
+            if elapsed > 0.25 and _clicked_outside():
+                _hide_now()
+                return
+
+            tel = self._last_tel
+            if tel:
+                buses = tel.get("buses") or {}
+                max_db = -96.0
+                for cid in ("game", "chat", "media", "aux"):
+                    db = float((buses.get(cid) or {}).get("rms_db", -96.0))
+                    if db > max_db:
+                        max_db = db
+                    ratio = _db_to_ratio(db)
+                    if abs(ratio - last_vu[cid]) > 0.015:
+                        last_vu[cid] = ratio
+                        _draw_channel_slider(cid, ratio)
+                m_ratio = _db_to_ratio(max_db)
+                if abs(m_ratio - last_vu["master"]) > 0.015:
+                    last_vu["master"] = m_ratio
+                    _draw_channel_slider("master", m_ratio)
+                mic_t = tel.get("mic")
+                if mic_t:
+                    mic_ratio = _db_to_ratio(mic_t.get("output_rms_db", -96.0))
+                    if abs(mic_ratio - last_vu["mic"]) > 0.015:
+                        last_vu["mic"] = mic_ratio
+                        _draw_channel_slider("mic", mic_ratio)
 
             if self._visible:
-                elapsed = time.monotonic() - self._shown_at
-                if elapsed > 0.25 and _clicked_outside():
-                    _hide_now()
-                    root.after(40, _tick)
-                    return
+                tick_after_id[0] = root.after(25, _visible_tick)
 
-                tel = self._last_tel
-                if tel:
-                    buses = tel.get("buses") or {}
-                    max_db = -96.0
-                    for cid in ("game", "chat", "media", "aux"):
-                        db = float((buses.get(cid) or {}).get("rms_db", -96.0))
-                        if db > max_db:
-                            max_db = db
-                        ratio = _db_to_ratio(db)
-                        if abs(ratio - last_vu[cid]) > 0.015:
-                            last_vu[cid] = ratio
-                            _draw_channel_slider(cid, ratio)
-                    m_ratio = _db_to_ratio(max_db)
-                    if abs(m_ratio - last_vu["master"]) > 0.015:
-                        last_vu["master"] = m_ratio
-                        _draw_channel_slider("master", m_ratio)
-                    mic_t = tel.get("mic")
-                    if mic_t:
-                        mic_ratio = _db_to_ratio(mic_t.get("output_rms_db", -96.0))
-                        if abs(mic_ratio - last_vu["mic"]) > 0.015:
-                            last_vu["mic"] = mic_ratio
-                            _draw_channel_slider("mic", mic_ratio)
-
-            root.after(25 if self._visible else 60, _tick)
+        root.bind("<<LSDMixWake>>", _process_commands)
 
         _position_window()
         root.update_idletasks()
@@ -841,5 +885,7 @@ class QuickVolumeFlyout:
         except Exception:
             pass
 
-        root.after(40, _tick)
+        # Drain any commands queued before mainloop started, then sleep with 0 wake-ups/sec while hidden
+        root.after_idle(_process_commands)
         root.mainloop()
+        self._tk_root = None

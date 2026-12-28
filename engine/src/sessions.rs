@@ -4,6 +4,7 @@
 //! Runs cleanly in MTA (`COINIT_MULTITHREADED`) with deterministic RAII COM pointer release.
 
 use serde::Serialize;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::Path;
 use windows::Win32::Foundation::CloseHandle;
@@ -82,9 +83,24 @@ fn process_exe_name(pid: u32) -> Option<String> {
     }
 }
 
+thread_local! {
+    static COM_MTA_INITIALIZED: Cell<bool> = const { Cell::new(false) };
+}
+
+fn ensure_com_mta_once() {
+    COM_MTA_INITIALIZED.with(|flag| {
+        if !flag.get() {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            flag.set(true);
+        }
+    });
+}
+
 pub fn list_audio_sessions() -> Result<Vec<AudioSessionItem>, String> {
+    ensure_com_mta_once();
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
 
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
@@ -177,8 +193,8 @@ pub fn apply_session_volumes(volumes: &HashMap<String, (f32, bool)>) -> Result<(
     if volumes.is_empty() {
         return Ok(());
     }
+    ensure_com_mta_once();
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
                 .map_err(|e| format!("MMDeviceEnumerator failed: {e}"))?;
