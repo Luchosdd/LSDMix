@@ -18,6 +18,33 @@ GITHUB_ISSUES_URL = f"https://github.com/{GITHUB_REPO}/issues"
 
 CHANGELOG: list[dict[str, Any]] = [
     {
+        "version": "1.1.1",
+        "title": "Optimización y estabilidad portable",
+        "date": "2026-12",
+        "items": [
+            {
+                "type": "fix",
+                "text": "Corrección del error de .NET/pythonnet al descomprimir el ZIP desde el Explorador de Windows (incluye LSDMix.exe.config, auto-desbloqueo de Zone.Identifier y apertura segura en navegador como respaldo si WebView2 falla).",
+            },
+            {
+                "type": "improvement",
+                "text": "Reposo ultra liviano en bandeja: la telemetría de vúmetros se pausa automáticamente (0/s) cuando no hay ventana ni flyout abiertos, y el motor Rust reduce un 98% sus llamadas kernel/COM y un 91% el tráfico de pipe.",
+            },
+            {
+                "type": "improvement",
+                "text": "Pipeline de audio en tiempo real sin asignaciones de memoria en hilos críticos (zero-copy en WASAPI, pool reciclado en micrófono y reutilización de tensores en DPDFNet y Silero VAD).",
+            },
+            {
+                "type": "improvement",
+                "text": "Silero VAD solo se carga cuando Noise Gate está activo, el flyout rápido despierta por eventos en ~5 ms sin polling oculto y los atajos/sliders usan colas de trabajo dedicadas.",
+            },
+            {
+                "type": "improvement",
+                "text": "Paquete portable un 14% más liviano (~48 MB ZIP) gracias a optimizaciones LTO del motor Rust y limpieza de dependencias internas sin uso.",
+            },
+        ],
+    },
+    {
         "version": "1.1.0",
         "title": "Modo Simple, actualizaciones y diagnóstico",
         "date": "2026-12",

@@ -469,6 +469,42 @@ class Phase4UpdatesAndDiagnosticsTests(unittest.TestCase):
 
             svc.stop()
 
+    def test_ui_window_unblock_motw_and_browser_fallback(self) -> None:
+        import sys
+        from lsdmix import ui_window
+
+        # 1. Real NTFS Zone.Identifier ADS removal on Windows
+        if sys.platform == "win32":
+            with tempfile.TemporaryDirectory() as tmpdir:
+                dll = Path(tmpdir) / "pythonnet" / "runtime" / "Python.Runtime.dll"
+                dll.parent.mkdir(parents=True, exist_ok=True)
+                dll.write_bytes(b"MZ_FAKE_DLL")
+                ads = f"{dll}:Zone.Identifier"
+                with open(ads, "w", encoding="utf-8") as fh:
+                    fh.write("[ZoneTransfer]\r\nZoneId=3\r\n")
+                # Confirm MOTW ADS exists before unblocking
+                with open(ads, "r", encoding="utf-8") as fh:
+                    self.assertIn("ZoneId=3", fh.read())
+
+                removed = ui_window._unblock_motw_dlls(Path(tmpdir))
+                self.assertEqual(removed, 1)
+                with self.assertRaises(FileNotFoundError):
+                    open(ads, "r", encoding="utf-8")
+
+        # 2. Safe browser fallback if WebView2/.NET fails to initialize
+        fake_webview = mock.MagicMock()
+        fake_webview.create_window.side_effect = RuntimeError(
+            "Failed to resolve Python.Runtime.Loader.Initialize"
+        )
+        with (
+            mock.patch.dict(sys.modules, {"webview": fake_webview}),
+            mock.patch.object(ui_window, "_unblock_motw_dlls", return_value=0),
+            mock.patch("lsdmix.ui_window.webbrowser.open") as mocked_open,
+        ):
+            rc = ui_window.main(["http://127.0.0.1:18820"])
+        self.assertEqual(rc, 0)
+        mocked_open.assert_called_once_with("http://127.0.0.1:18820")
+
 
 if __name__ == "__main__":
     unittest.main()

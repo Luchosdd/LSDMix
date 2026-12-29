@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "1.1.0"
+    [string]$Version = "1.1.1"
 )
 
 $ErrorActionPreference = "Stop"
@@ -75,6 +75,21 @@ Copy-Item $EngineBin (Join-Path $OutDir "lsdmix-engine.exe")
 Copy-Item (Join-Path $PSScriptRoot "app.ico") (Join-Path $OutDir "app.ico")
 Copy-Item (Join-Path $PSScriptRoot "LICENSE") (Join-Path $OutDir "LICENSE")
 Copy-Item (Join-Path $PSScriptRoot "README.md") (Join-Path $OutDir "README.md")
+
+# Official .NET Framework 4.x config so CLR allows loading pythonnet/WebView2 DLLs extracted from downloaded ZIPs
+$DotNetConfig = @"
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <runtime>
+    <loadFromRemoteSources enabled="true" />
+  </runtime>
+</configuration>
+"@
+[System.IO.File]::WriteAllText(
+    (Join-Path $OutDir "LSDMix.exe.config"),
+    $DotNetConfig,
+    (New-Object System.Text.UTF8Encoding($false))
+)
 
 Copy-Item -Recurse (Join-Path $PSScriptRoot "ui") (Join-Path $OutDir "ui")
 Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $OutDir "ui\assets\lsdmix_brand.jpg")
