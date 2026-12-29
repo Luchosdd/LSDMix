@@ -24,7 +24,7 @@ CHANGELOG: list[dict[str, Any]] = [
         "items": [
             {
                 "type": "fix",
-                "text": "Restauración completa del audio al salir de LSDMix: al cerrar desde la bandeja, todas las apps y juegos (activos o ya cerrados) que apuntaban a cables virtuales vuelven automáticamente a tus auriculares predeterminados.",
+                "text": "Restauración completa del audio al salir o apagar/reiniciar Windows: todas las apps y juegos (activos o ya cerrados) que apuntaban a cables virtuales vuelven a tus auriculares predeterminados. Ante corte de luz o cierre forzado, incluye Restaurar_Audio_Emergencia.bat (LSDMix.exe --restore-audio).",
             },
             {
                 "type": "fix",

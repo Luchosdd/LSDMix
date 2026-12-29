@@ -85,6 +85,7 @@ class LSDMixService:
         self._last_fallback_pids: dict[str, tuple[int, ...]] = {}
         self._presets_cache: dict[str | None, list[dict[str, Any]]] = {}
         self._engine_running: bool = False
+        self._stopped: bool = False
         self._last_error: str | None = None
         self._update_status: dict[str, Any] | None = None
         self._telemetry_listeners: list[Callable[[dict[str, Any]], None]] = []
@@ -212,6 +213,7 @@ class LSDMixService:
         }
 
     def start(self) -> None:
+        self._stopped = False
         # Warm start fast-path: if saved bindings exist, spawn lsdmix-engine ONCE and fetch
         # devices over its live stdio pipe instead of spawning --list-devices + --probe-engines first.
         has_saved_master = bool(self.store.state.get("devices", {}).get("master_output_device"))
@@ -1027,7 +1029,24 @@ class LSDMixService:
                 "telemetry": self._engine.latest_telemetry if self._engine else {},
             }
 
+    def restore_routes_on_shutdown(self) -> None:
+        """Fast, idempotent restore path for Windows shutdown, SIGTERM, or atexit."""
+        with self._lock:
+            if self.store.state["settings"].get("restore_routes_on_exit", True):
+                try:
+                    self._restore_all_routed_apps_locked()
+                except Exception:
+                    pass
+        try:
+            self.store.flush()
+        except Exception:
+            pass
+
     def stop(self) -> None:
+        with self._lock:
+            if self._stopped:
+                return
+            self._stopped = True
         self._hotkeys.stop()
         self._stop_event.set()
         self._monitor_wakeup.set()

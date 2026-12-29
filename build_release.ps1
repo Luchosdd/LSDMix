@@ -75,6 +75,7 @@ Copy-Item $EngineBin (Join-Path $OutDir "lsdmix-engine.exe")
 Copy-Item (Join-Path $PSScriptRoot "app.ico") (Join-Path $OutDir "app.ico")
 Copy-Item (Join-Path $PSScriptRoot "LICENSE") (Join-Path $OutDir "LICENSE")
 Copy-Item (Join-Path $PSScriptRoot "README.md") (Join-Path $OutDir "README.md")
+Copy-Item (Join-Path $PSScriptRoot "Restaurar_Audio_Emergencia.bat") (Join-Path $OutDir "Restaurar_Audio_Emergencia.bat")
 
 # Official .NET Framework 4.x config so CLR allows loading pythonnet/WebView2 DLLs extracted from downloaded ZIPs
 $DotNetConfig = @"

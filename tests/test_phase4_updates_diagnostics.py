@@ -633,6 +633,94 @@ class Phase4UpdatesAndDiagnosticsTests(unittest.TestCase):
                     except OSError:
                         pass
 
+    def test_emergency_restore_cli_and_shutdown_watcher(self) -> None:
+        import ctypes
+        from ctypes import wintypes
+        import sys
+        from lsdmix.main import _WindowsShutdownWatcher, restore_audio_emergency
+
+        vbus_game = "{0.0.0.00000000}.{aaaaaaaa-1111-2222-3333-444444444444}"
+        vbus_aux = "{0.0.0.00000000}.{dddddddd-1111-2222-3333-444444444444}"
+        master_dev = "{0.0.0.00000000}.{cccccccc-1111-2222-3333-444444444444}"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state_file = Path(tmpdir) / "state.json"
+            state_data = {
+                "schema_version": 1,
+                "devices": {
+                    "master_output_device": master_dev,
+                    "bus_devices": {"game": vbus_game, "chat": "", "media": "", "aux": vbus_aux},
+                },
+                "settings": {"restore_routes_on_exit": True},
+            }
+            state_file.write_text(json.dumps(state_data), encoding="utf-8")
+
+            endpoints: dict[int, str | None] = {201: vbus_game, 202: master_dev, 203: vbus_aux}
+
+            class _FakeRouter:
+                available = True
+
+                def get_process_render_endpoint(self, pid: int) -> str | None:
+                    return endpoints.get(pid)
+
+                def set_process_render_endpoint(self, pid: int, ep: str | None) -> bool:
+                    endpoints[pid] = ep
+                    return True
+
+                def close(self) -> None:
+                    pass
+
+            fake_sessions = [
+                {"exe": "game.exe", "pids": [201]},
+                {"exe": "other.exe", "pids": [202]},
+                {"exe": "music.exe", "pids": [203]},
+            ]
+            with (
+                mock.patch("lsdmix.app_router.WindowsAppRouter", return_value=_FakeRouter()),
+                mock.patch("lsdmix.sessions.list_audio_sessions", return_value=fake_sessions),
+                mock.patch(
+                    "lsdmix.app_router.clear_persisted_endpoints_for_devices", return_value=3
+                ) as mocked_clear,
+            ):
+                stats = restore_audio_emergency(show_dialog=False, state_path=state_file)
+
+            self.assertEqual(stats["virtual_buses"], 2)
+            self.assertEqual(stats["live_restored"], 2)
+            self.assertEqual(stats["registry_cleared"], 3)
+            self.assertIsNone(endpoints[201])
+            self.assertEqual(endpoints[202], master_dev)
+            self.assertIsNone(endpoints[203])
+            mocked_clear.assert_called_once_with({vbus_game.lower(), vbus_aux.lower()})
+
+            # Idempotency of restore_routes_on_shutdown() + repeated stop()
+            store = ConfigStore(state_path=state_file)
+            svc = LSDMixService(store=store)
+            with mock.patch("lsdmix.service.clear_persisted_endpoints_for_devices"):
+                svc.restore_routes_on_shutdown()
+                svc.stop()
+                svc.stop()
+
+        if sys.platform == "win32":
+            fired = []
+            watcher = _WindowsShutdownWatcher(lambda: fired.append(True))
+            watcher.start()
+            try:
+                self.assertTrue(watcher._hwnd != 0)
+                user32 = ctypes.WinDLL("user32", use_last_error=True)
+                user32.SendMessageW.argtypes = (
+                    wintypes.HWND,
+                    wintypes.UINT,
+                    ctypes.c_size_t,
+                    ctypes.c_ssize_t,
+                )
+                user32.SendMessageW.restype = ctypes.c_ssize_t
+                res = user32.SendMessageW(watcher._hwnd, watcher.WM_QUERYENDSESSION, 0, 0)
+                self.assertEqual(res, 1)
+                self.assertEqual(fired, [True])
+            finally:
+                watcher.stop()
+            self.assertIsNone(watcher._thread)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -23,7 +23,9 @@
 
 **LSDMix** separa el audio de tu PC en canales independientes (**Maestro, Juego, Chat, Medios, Aux/Música y Micrófono**) con un motor de audio nativo en **Rust** de latencia ultra baja. Podés aplicar **ecualizadores paramétricos de 10 bandas distintos al mismo tiempo** (por ejemplo, perfil competitivo en *Juego* y *Music: Punchy* en *Aux/Música*), limpiar tu micrófono en tiempo real con **4 motores de IA + Silero VAD** y controlar todo sin salir de tus partidas.
 
-Al cerrar la ventana principal, la interfaz se descarga por completo de la RAM (**0 procesos WebView2**) y solo queda el motor en segundo plano junto al reloj consumiendo **<1% de CPU**.
+Al cerrar la ventana principal, la interfaz se descarga por completo de la RAM (**0 procesos WebView2**) y solo queda el motor en segundo plano junto al reloj consumiendo **`~0.1–0.2%` de CPU** (con telemetría pausada `0/s` en reposo).
+
+<!-- Capturas de LSDMix v1.1.1 (agregar imágenes aquí) -->
 
 ---
 
@@ -74,17 +76,24 @@ El motor trabaja sobre **WASAPI en modo compartido** y adapta automáticamente c
 
 No necesitás instalar Python ni Rust.
 
-1. Descargá **`LSDMix_vX.X.X_Portable.zip`** desde la sección **[Releases](../../releases)**.
+1. Descargá **`LSDMix_v1.1.1_Portable.zip`** (~48 MB) desde la sección **[Releases](../../releases)**.
 2. Descomprimí la carpeta en una ubicación fija (por ejemplo `C:\Apps\LSDMix`).
-3. Ejecutá **`LSDMix.exe`**.
+3. Ejecutá **`LSDMix.exe`** *(incluye `LSDMix.exe.config` y desbloqueo automático de `Zone.Identifier` para funcionar directo aunque descomprimas con el Explorador de Windows).*
 4. Seguí el **asistente de 4 pasos** que se abre automáticamente:
-   - **Paso 1 — Cables virtuales (gratis y firmados por Microsoft):**
+   - **Paso 1 — Modo y Cables virtuales (gratis y firmados por Microsoft):**
+     - Elegí entre **Modo Simple** (volumen por app, ChatMix e IA de mic con un solo cable) o **Modo Completo** (ecualizadores simultáneos por canal).
      - **[VB-CABLE](https://vb-audio.com/Cable/)** *(recomendado)*: esencial para enviar tu micrófono limpio con IA a Discord y juegos.
      - **[VB-Audio Hi-Fi Cable](https://vb-audio.com/Cable/index.htm)** *(opcional)*: sirve **solo para poder ecualizar** un canal de salida (por ejemplo *Juego* o *Aux*). Sin cables extra, el volumen independiente, mute, atajos y ChatMix funcionan igual en modo Directo.
      - Si ya tenés otros cables virtuales firmados (`VB-CABLE A/B`, `VoiceMeeter`) LSDMix los detecta automáticamente. Si tenés `Steam Streaming` instalado, el asistente te pregunta si querés aprovecharlo para sumar más buses con EQ simultáneo (avisando la compatibilidad con *Steam Remote Play*).
-   - **Paso 2 — Auriculares y Micrófono:** elegís tus dispositivos físicos y LSDMix conecta los cables virtuales automáticamente.
+   - **Paso 2 — Auriculares, Micrófono y canales con EQ:** elegís tus dispositivos físicos, qué canales llevan ecualizador independiente y LSDMix conecta los cables virtuales automáticamente.
    - **Paso 3 — Motor IA:** elegís el motor según tu PC.
    - **Paso 4 — Discord y Juegos:** seleccioná **`CABLE Output (VB-Audio Virtual Cable)`** como dispositivo de entrada (micrófono) en Discord y en tus juegos con chat de voz (o ponelo como micrófono predeterminado en Windows para que todos los juegos lo tomen solos).
+
+### Cómo actualizar sin perder tu configuración
+
+1. Cerrá LSDMix desde la bandeja del sistema (clic derecho → **Salir**).
+2. Conservá tu carpeta **`data\`** (ahí vive `lsdmix_state.json` con tus presets, reglas, atajos y dispositivos).
+3. Reemplazá el resto de los archivos por los del nuevo `LSDMix_vX.X.X_Portable.zip` y abrí `LSDMix.exe` (se mostrará el resumen de cambios en el modal **What's New**).
 
 ---
 
@@ -100,9 +109,17 @@ No necesitás instalar Python ni Rust.
 <summary><strong>¿Cuánto consume en segundo plano mientras juego?</strong></summary>
 
 Con la ventana cerrada (en la bandeja del sistema):
-- **CPU:** `~0.9%` en promedio.
+- **CPU en reposo (`v1.1.1`):** `~0%` en `LSDMix.exe` (tray/API) y `~0.1–0.2%` en `lsdmix-engine.exe` (telemetría pausada `0/s`, `0.6` ops/s de pipe).
 - **WebView2 / Navegador:** `0` procesos (`0 MB` — la ventana corre en un subproceso efímero que se cierra por completo al cerrar la UI).
+- **Flyout rápido:** abre por eventos en `~5 ms` con `0` wake-ups ocultos.
 - **GPU / VRAM:** `0%` y `0 MB` con motores CPU (`RNNoise`, `DeepFilterNet 3`, `DPDFNet 48k`), o `~145–300 MB` VRAM si activás `NVIDIA RTX`.
+</details>
+
+<details>
+<summary><strong>¿Qué pasa si cierro LSDMix, apago la PC o se corta la luz?</strong></summary>
+
+- **Al salir normalmente** (clic derecho en bandeja → **Salir**) o **al apagar/reiniciar Windows**, LSDMix restaura automáticamente todas las apps y juegos (activos o ya cerrados) a tus auriculares predeterminados (incluyendo el rol *Comunicaciones*).
+- **Ante un corte de luz o cierre forzado** (Administrador de tareas): si alguna app quedó apuntando a un cable virtual, simplemente volvé a abrir LSDMix o ejecutá **`Restaurar_Audio_Emergencia.bat`** (o `LSDMix.exe --restore-audio`) incluido en la carpeta para devolver todo el audio a tus auriculares en 1 clic.
 </details>
 
 <details>
@@ -148,9 +165,9 @@ python -m venv .venv
 
 ### Generar paquete portable para GitHub Releases
 ```powershell
-.\build_release.ps1 -Version "1.1.0"
+.\build_release.ps1 -Version "1.1.1"
 ```
-Genera `dist\LSDMix_v1.1.0_Portable.zip` listo para subir a **GitHub Releases**.
+Genera `dist\LSDMix_v1.1.1_Portable.zip` (~48 MB) listo para subir a **GitHub Releases**.
 
 ---
 
