@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+import queue
 import sys
 import threading
 from typing import Callable
@@ -98,12 +99,14 @@ def parse_hotkey_combo(combo: str) -> tuple[int, int] | None:
     return (mods, vk)
 
 
-def play_mic_beep(muted: bool) -> None:
-    """Play a subtle non-blocking confirmation tone on mic mute/unmute."""
-    if sys.platform != "win32":
-        return
+_BEEP_QUEUE: queue.Queue[bool] = queue.Queue(maxsize=4)
+_BEEP_THREAD_LOCK = threading.Lock()
+_BEEP_THREAD_STARTED = False
 
-    def _beep() -> None:
+
+def _beep_worker() -> None:
+    while True:
+        muted = _BEEP_QUEUE.get()
         try:
             import winsound
 
@@ -114,7 +117,21 @@ def play_mic_beep(muted: bool) -> None:
         except Exception:
             pass
 
-    threading.Thread(target=_beep, daemon=True).start()
+
+def play_mic_beep(muted: bool) -> None:
+    """Play a subtle non-blocking confirmation tone on a single reusable worker thread."""
+    if sys.platform != "win32":
+        return
+    global _BEEP_THREAD_STARTED
+    if not _BEEP_THREAD_STARTED:
+        with _BEEP_THREAD_LOCK:
+            if not _BEEP_THREAD_STARTED:
+                threading.Thread(target=_beep_worker, name="LSDMixBeepWorker", daemon=True).start()
+                _BEEP_THREAD_STARTED = True
+    try:
+        _BEEP_QUEUE.put_nowait(bool(muted))
+    except queue.Full:
+        pass
 
 
 class GlobalHotkeyManager:
@@ -127,9 +144,21 @@ class GlobalHotkeyManager:
         self._bindings: dict[str, str] = {}
         self._conflicts: dict[str, str] = {}
         self._thread: threading.Thread | None = None
+        self._worker_thread: threading.Thread | None = None
+        self._action_q: queue.Queue[str | None] = queue.Queue(maxsize=32)
         self._thread_id: int = 0
         self._ready = threading.Event()
         self._running = False
+
+    def _action_worker(self) -> None:
+        while True:
+            action = self._action_q.get()
+            if action is None:
+                break
+            try:
+                self._on_action(action)
+            except Exception:
+                pass
 
     def start(self, enabled: bool, bindings: dict[str, str]) -> None:
         if sys.platform != "win32":
@@ -142,6 +171,11 @@ class GlobalHotkeyManager:
                 return
             self._running = True
             self._ready.clear()
+            self._action_q = queue.Queue(maxsize=32)
+            self._worker_thread = threading.Thread(
+                target=self._action_worker, name="LSDMixHotkeyWorker", daemon=True
+            )
+            self._worker_thread.start()
             self._thread = threading.Thread(target=self._loop, name="LSDMixHotkeys", daemon=True)
             self._thread.start()
         self._ready.wait(timeout=2.0)
@@ -180,6 +214,17 @@ class GlobalHotkeyManager:
         if self._thread is not None:
             self._thread.join(timeout=1.5)
             self._thread = None
+        if self._worker_thread is not None:
+            try:
+                self._action_q.put_nowait(None)
+            except queue.Full:
+                try:
+                    self._action_q.get_nowait()
+                    self._action_q.put_nowait(None)
+                except Exception:
+                    pass
+            self._worker_thread.join(timeout=1.5)
+            self._worker_thread = None
 
     def _signal_reload_locked(self) -> None:
         if self._thread_id:
@@ -251,6 +296,9 @@ class GlobalHotkeyManager:
             elif msg.message == WM_HOTKEY:
                 action = id_to_action.get(int(msg.wParam))
                 if action:
-                    threading.Thread(target=self._on_action, args=(action,), daemon=True).start()
+                    try:
+                        self._action_q.put_nowait(action)
+                    except queue.Full:
+                        pass
 
         _unregister_all()

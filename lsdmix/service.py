@@ -71,13 +71,19 @@ class LSDMixService:
         self._engine: LSDMixEngineClient | None = None
         self._router = WindowsAppRouter()
         self._stop_event = threading.Event()
+        self._monitor_wakeup = threading.Event()
         self._monitor_thread: threading.Thread | None = None
+        self._direct_vol_event = threading.Event()
+        self._direct_vol_thread: threading.Thread | None = None
         self._devices_cache: list[dict[str, Any]] = []
         self._last_seen_render_ids: set[str] = set()
         self._last_seen_capture_ids: set[str] = set()
         self._sessions_cache: list[dict[str, Any]] = []
         self._engine_capabilities: dict[str, Any] = {}
         self._routed_originals: dict[int, str | None] = {}
+        self._last_fallback_vol_map: dict[str, tuple[float, bool]] = {}
+        self._last_fallback_pids: dict[str, tuple[int, ...]] = {}
+        self._presets_cache: dict[str | None, list[dict[str, Any]]] = {}
         self._engine_running: bool = False
         self._last_error: str | None = None
         self._update_status: dict[str, Any] | None = None
@@ -107,6 +113,8 @@ class LSDMixService:
                 eng.set_telemetry_rate(80 if now_active else 0)
                 if not now_active and consumer == "ws":
                     eng.send_command({"cmd": "mic_test", "action": "release_idle"})
+        if consumer == "ws" and active:
+            self._monitor_wakeup.set()
 
     def refresh_devices(self) -> list[dict[str, Any]]:
         try:
@@ -225,6 +233,12 @@ class LSDMixService:
         hk = self.store.state.get("hotkeys", {})
         self._hotkeys.start(bool(hk.get("enabled", False)), dict(hk.get("bindings", {})))
         self._stop_event.clear()
+        self._monitor_wakeup.clear()
+        self._direct_vol_event.clear()
+        self._direct_vol_thread = threading.Thread(
+            target=self._direct_volume_worker_loop, name="LSDMixDirectVol", daemon=True
+        )
+        self._direct_vol_thread.start()
         self._monitor_thread = threading.Thread(
             target=self._background_monitor_loop, name="LSDMixMonitor", daemon=True
         )
@@ -263,6 +277,8 @@ class LSDMixService:
                 self._engine = None
             self._engine_running = False
             self._last_error = None
+            self._last_fallback_vol_map.clear()
+            self._last_fallback_pids.clear()
 
             cfg = self._build_engine_config()
             if not cfg["master_output_device"] or (not cfg["buses"] and not cfg["mic"]):
@@ -303,25 +319,76 @@ class LSDMixService:
         return list_audio_sessions(DEFAULT_ENGINE_BIN)
 
     def _background_monitor_loop(self) -> None:
-        tick = 0
+        last_sessions = 0.0
+        last_devices = 0.0
+        last_prune = time.monotonic()
+
         while not self._stop_event.is_set():
+            now = time.monotonic()
+            ui_open = "ws" in self._telemetry_consumers
+            sess_interval = 1.5 if ui_open else 6.0
+            auto_fb = bool(self.store.state.get("settings", {}).get("auto_fallback", True))
+            dev_interval = 3.0 if ui_open else (4.5 if auto_fb else 15.0)
+            prune_interval = 30.0
+
             try:
-                sessions = self._fetch_sessions()
-                with self._lock:
-                    self._sessions_cache = sessions
-                    self._sync_app_routing_locked(sessions)
+                if now - last_sessions >= sess_interval:
+                    sessions = self._fetch_sessions()
+                    with self._lock:
+                        self._sessions_cache = sessions
+                        self._sync_app_routing_locked(sessions)
+                    last_sessions = time.monotonic()
 
-                # Every ~3 seconds, poll connected hardware (always updates UI; auto-switches when enabled)
-                if tick % 2 == 0:
+                if now - last_devices >= dev_interval:
                     self._check_hardware_fallback()
+                    last_devices = time.monotonic()
 
-                # Every ~30 seconds, prune exited PIDs from _routed_originals so it never grows unbounded
-                if tick > 0 and tick % 20 == 0:
+                if now - last_prune >= prune_interval:
                     self._prune_dead_routed_pids()
+                    last_prune = time.monotonic()
             except Exception:
                 pass
-            tick += 1
-            self._stop_event.wait(1.5)
+
+            after = time.monotonic()
+            ui_open_now = "ws" in self._telemetry_consumers
+            sess_int_now = 1.5 if ui_open_now else 6.0
+            auto_fb_now = bool(self.store.state.get("settings", {}).get("auto_fallback", True))
+            dev_int_now = 3.0 if ui_open_now else (4.5 if auto_fb_now else 15.0)
+            wait_sec = min(
+                max(0.2, sess_int_now - (after - last_sessions)),
+                max(0.2, dev_int_now - (after - last_devices)),
+                max(0.2, prune_interval - (after - last_prune)),
+            )
+            self._monitor_wakeup.wait(timeout=wait_sec)
+            self._monitor_wakeup.clear()
+
+    def _direct_volume_worker_loop(self) -> None:
+        while not self._stop_event.is_set():
+            self._direct_vol_event.wait()
+            if self._stop_event.is_set():
+                break
+            # Coalesce rapid slider drags into a single smooth COM update (~30 Hz ceiling)
+            if self._stop_event.wait(0.03):
+                break
+            self._direct_vol_event.clear()
+            try:
+                with self._lock:
+                    self._apply_direct_bus_volumes_locked(self._sessions_cache)
+            except Exception:
+                pass
+
+    def _schedule_direct_bus_volumes(self, channel: str | None = None) -> None:
+        if channel == "mic":
+            return
+        if channel in OUTPUT_CHANNELS:
+            if self.store.state["devices"].get("bus_devices", {}).get(channel):
+                return
+        if not self.store.state.get("app_rules"):
+            return
+        if self._direct_vol_thread is not None and self._direct_vol_thread.is_alive():
+            self._direct_vol_event.set()
+        elif self._engine is not None:
+            self._apply_direct_bus_volumes_locked(self._sessions_cache)
 
     def _prune_dead_routed_pids(self) -> None:
         with self._lock:
@@ -419,17 +486,61 @@ class LSDMixService:
         if notify_snap is not None:
             self._emit_event({"type": "state", "data": notify_snap})
 
+    def _apply_direct_bus_volumes_locked(
+        self, sessions: list[dict[str, Any]] | None = None, force: bool = False
+    ) -> None:
+        if not self.store.state["settings"].get("auto_route_apps", True):
+            return
+        rules: dict[str, str] = self.store.state.get("app_rules", {})
+        if not rules:
+            self._last_fallback_vol_map.clear()
+            self._last_fallback_pids.clear()
+            return
+        bus_devs: dict[str, str] = self.store.state["devices"].get("bus_devices", {})
+        mixer = self.store.state["mixer"]
+        game_cmix, chat_cmix = _chatmix_multipliers(mixer.get("chatmix_balance", 0.0))
+        master_vol = 0.0 if mixer.get("master_muted") else float(mixer.get("master_volume", 1.0))
+
+        fallback_vol_map: dict[str, tuple[float, bool]] = {}
+        fallback_pids: dict[str, tuple[int, ...]] = {}
+        target_sessions = self._sessions_cache if sessions is None else sessions
+
+        for sess in target_sessions:
+            exe_key = sess["exe_key"]
+            bus_id = rules.get(exe_key)
+            if not bus_id or bus_id not in OUTPUT_CHANNELS:
+                continue
+            if bus_devs.get(bus_id, ""):
+                continue
+            ch_cfg = mixer["channels"][bus_id]
+            cmix = game_cmix if bus_id == "game" else (chat_cmix if bus_id == "chat" else 1.0)
+            eff_vol = round(min(1.0, max(0.0, float(ch_cfg["volume"]) * cmix * master_vol)), 3)
+            fallback_vol_map[exe_key] = (eff_vol, bool(ch_cfg["muted"]))
+            fallback_pids[exe_key] = tuple(sorted(int(p) for p in sess.get("pids", [])))
+
+        if not fallback_vol_map:
+            self._last_fallback_vol_map.clear()
+            self._last_fallback_pids.clear()
+            return
+
+        if (
+            self._engine is not None
+            and (
+                force
+                or fallback_vol_map != self._last_fallback_vol_map
+                or fallback_pids != self._last_fallback_pids
+            )
+        ):
+            self._engine.set_session_volumes(fallback_vol_map)
+            self._last_fallback_vol_map = dict(fallback_vol_map)
+            self._last_fallback_pids = dict(fallback_pids)
+
     def _sync_app_routing_locked(self, sessions: list[dict[str, Any]]) -> None:
         if not self.store.state["settings"].get("auto_route_apps", True):
             return
         rules: dict[str, str] = self.store.state.get("app_rules", {})
         bus_devs: dict[str, str] = self.store.state["devices"].get("bus_devices", {})
         master_dev: str = self.store.state["devices"].get("master_output_device", "")
-        mixer = self.store.state["mixer"]
-        game_cmix, chat_cmix = _chatmix_multipliers(mixer.get("chatmix_balance", 0.0))
-        master_vol = 0.0 if mixer.get("master_muted") else float(mixer.get("master_volume", 1.0))
-
-        fallback_vol_map: dict[str, tuple[float, bool]] = {}
 
         for sess in sessions:
             exe_key = sess["exe_key"]
@@ -450,14 +561,7 @@ class LSDMixService:
                             self._routed_originals[pid] = cur_ep
                         self._router.set_process_render_endpoint(pid, desired_endpoint)
 
-            if not target_vdev:
-                ch_cfg = mixer["channels"][bus_id]
-                cmix = game_cmix if bus_id == "game" else (chat_cmix if bus_id == "chat" else 1.0)
-                eff_vol = min(1.0, max(0.0, float(ch_cfg["volume"]) * cmix * master_vol))
-                fallback_vol_map[exe_key] = (eff_vol, bool(ch_cfg["muted"]))
-
-        if fallback_vol_map and self._engine is not None:
-            self._engine.set_session_volumes(fallback_vol_map)
+        self._apply_direct_bus_volumes_locked(sessions)
 
     # --- Live Control Actions (called by FastAPI / WebSocket / KeyDeck / Tray) ---
 
@@ -489,7 +593,7 @@ class LSDMixService:
             else:
                 raise ValueError(f"Unknown channel: {channel}")
             self.store.save_debounced()
-            self._sync_app_routing_locked(self._sessions_cache)
+            self._schedule_direct_bus_volumes(channel)
             return self.get_snapshot()
 
     def preview_channel_eq(self, channel: str, preset: dict[str, Any]) -> None:
@@ -513,7 +617,7 @@ class LSDMixService:
             if self._engine:
                 self._engine.set_chatmix(b)
             self.store.save_debounced()
-            self._sync_app_routing_locked(self._sessions_cache)
+            self._schedule_direct_bus_volumes(None)
             return self.get_snapshot()
 
     def set_channel_preset(self, channel: str, preset_id: str) -> dict[str, Any]:
@@ -601,9 +705,54 @@ class LSDMixService:
             self.store.save()
             return self.get_snapshot()
 
+    def get_presets_cached(self, channel: str | None = None, q: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            cached = self._presets_cache.get(channel)
+            if cached is None:
+                all_p = list(self.store.get_all_presets())
+                if channel:
+                    allowed = {channel, "game"} if channel in ("media", "aux") else {channel}
+                    all_p = [p for p in all_p if p.get("channel") in allowed]
+                all_p.sort(
+                    key=lambda p: (
+                        0 if (channel and p.get("channel") == channel) else 1,
+                        0 if (p.get("name", "").strip().lower() == "predeterminado") else 1,
+                        0 if p.get("is_custom") else 1,
+                        0 if p.get("is_favorite") else 1,
+                        p.get("name", "").lower(),
+                    )
+                )
+                if channel:
+                    deduped: list[dict[str, Any]] = []
+                    seen_names: set[str] = set()
+                    for p in all_p:
+                        key = p.get("name", "").strip().lower()
+                        if key in seen_names:
+                            continue
+                        seen_names.add(key)
+                        deduped.append(p)
+                    deduped.sort(
+                        key=lambda p: (
+                            0 if (p.get("name", "").strip().lower() == "predeterminado") else 1,
+                            0 if p.get("is_custom") else 1,
+                            0 if (p.get("channel") == channel) else 1,
+                            p.get("name", "").lower(),
+                        )
+                    )
+                    all_p = deduped
+                self._presets_cache[channel] = all_p
+                cached = all_p
+
+        if q:
+            ql = q.strip().lower()
+            filtered = [p for p in cached if ql in p.get("name", "").lower()]
+            return {"count": len(filtered), "presets": filtered}
+        return {"count": len(cached), "presets": cached}
+
     def save_preset(self, preset: dict[str, Any], activate: bool = True) -> dict[str, Any]:
         with self._lock:
             saved = self.store.upsert_preset(preset)
+            self._presets_cache.clear()
             ch = saved.get("channel", "game")
             if activate and ch in CHANNELS:
                 self.store.state["mixer"]["channels"][ch]["active_preset_id"] = saved["id"]
@@ -618,6 +767,7 @@ class LSDMixService:
     def delete_preset(self, preset_id: str) -> dict[str, Any]:
         with self._lock:
             self.store.delete_preset(preset_id)
+            self._presets_cache.clear()
             return self.get_snapshot()
 
     def update_devices(self, device_updates: dict[str, Any]) -> dict[str, Any]:
@@ -817,6 +967,10 @@ class LSDMixService:
     def stop(self) -> None:
         self._hotkeys.stop()
         self._stop_event.set()
+        self._monitor_wakeup.set()
+        self._direct_vol_event.set()
+        if self._direct_vol_thread:
+            self._direct_vol_thread.join(timeout=1.5)
         if self._monitor_thread:
             self._monitor_thread.join(timeout=2.0)
         self.store.flush()

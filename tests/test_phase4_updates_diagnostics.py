@@ -397,6 +397,78 @@ class Phase4UpdatesAndDiagnosticsTests(unittest.TestCase):
 
             svc.stop()
 
+    def test_phase2_dirty_tracking_presets_cache_and_worker_queues(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = ConfigStore(state_path=Path(tmpdir) / "state.json")
+            svc = LSDMixService(store=store)
+            vol_calls: list[dict] = []
+
+            class _FakeEngine:
+                latest_telemetry: dict = {}
+
+                def set_session_volumes(self, vols: dict) -> None:
+                    vol_calls.append(dict(vols))
+
+                def set_bus_volume(self, *_args) -> None:
+                    pass
+
+                def set_chatmix(self, *_args) -> None:
+                    pass
+
+                def send_command(self, *_args) -> None:
+                    pass
+
+                def stop(self) -> None:
+                    pass
+
+            svc._engine = _FakeEngine()  # type: ignore[assignment]
+            svc._engine_running = True
+            svc.store.state["devices"]["bus_devices"]["chat"] = ""
+            svc.store.state["app_rules"]["discord.exe"] = "chat"
+            sessions = [{"exe": "Discord.exe", "exe_key": "discord.exe", "pids": [4242], "active": True}]
+            svc._sessions_cache = sessions
+
+            # 1. Dirty-tracking: first apply sends; identical second apply skips; changed vol or PID re-sends
+            with svc._lock:
+                svc._apply_direct_bus_volumes_locked(sessions)
+                svc._apply_direct_bus_volumes_locked(sessions)
+            self.assertEqual(len(vol_calls), 1)
+
+            svc.store.state["mixer"]["channels"]["chat"]["volume"] = 0.5
+            with svc._lock:
+                svc._apply_direct_bus_volumes_locked(sessions)
+            self.assertEqual(len(vol_calls), 2)
+            self.assertEqual(vol_calls[-1]["discord.exe"], (0.5, False))
+
+            # New PID spawned by same exe triggers re-apply
+            sessions_new_pid = [{"exe": "Discord.exe", "exe_key": "discord.exe", "pids": [4242, 4243], "active": True}]
+            with svc._lock:
+                svc._apply_direct_bus_volumes_locked(sessions_new_pid)
+            self.assertEqual(len(vol_calls), 3)
+
+            # 2. Presets in-memory cache returns same list object until invalidated by save/delete
+            p1 = svc.get_presets_cached(channel="game")
+            p2 = svc.get_presets_cached(channel="game")
+            self.assertIs(p1["presets"], p2["presets"])
+            saved = svc.save_preset(
+                {
+                    "id": "custom_phase2_test",
+                    "name": "Phase2 Custom EQ",
+                    "channel": "game",
+                    "is_custom": True,
+                    "bands": [],
+                },
+                activate=False,
+            )
+            p3 = svc.get_presets_cached(channel="game")
+            self.assertIsNot(p1["presets"], p3["presets"])
+            self.assertTrue(any(p["id"] == saved["preset"]["id"] for p in p3["presets"]))
+            svc.delete_preset(saved["preset"]["id"])
+            p4 = svc.get_presets_cached(channel="game")
+            self.assertFalse(any(p["id"] == saved["preset"]["id"] for p in p4["presets"]))
+
+            svc.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

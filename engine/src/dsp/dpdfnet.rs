@@ -24,7 +24,9 @@ type RunnableModel = SimplePlan<TypedFact, Box<dyn TypedOp>, Graph<TypedFact, Bo
 
 pub struct DpdfNetEngine {
     model: RunnableModel,
-    state: Tensor,
+    initial_state: TValue,
+    state: Option<TValue>,
+    spec_arc: Arc<Tensor>,
     window: Vec<f32>,
     r2c: Arc<dyn RealToComplex<f32>>,
     c2r: Arc<dyn ComplexToReal<f32>>,
@@ -61,7 +63,11 @@ impl DpdfNetEngine {
 
         let state_vec = parse_initial_state(&meta)?;
         let state_len = state_vec.len();
-        let state_tensor = tract_ndarray::Array1::from_vec(state_vec).into_tensor();
+        let initial_state: TValue = tract_ndarray::Array1::from_vec(state_vec).into_tensor().into();
+        let spec_arc = Arc::new(
+            Tensor::zero::<f32>(&[1, 1, FREQ_BINS, 2])
+                .map_err(|e| format!("Error reservando tensor DPDFNet: {e}"))?,
+        );
 
         let model = tract_onnx::onnx()
             .model_for_proto_model(&proto)
@@ -84,7 +90,9 @@ impl DpdfNetEngine {
 
         Ok(Self {
             model,
-            state: state_tensor,
+            initial_state: initial_state.clone(),
+            state: Some(initial_state),
+            spec_arc,
             window,
             r2c,
             c2r,
@@ -143,29 +151,49 @@ impl DpdfNetEngine {
             return false;
         }
 
-        let mut spec_flat = Vec::with_capacity(FREQ_BINS * 2);
-        for c in &self.spec_in {
-            spec_flat.push(c.re);
-            spec_flat.push(c.im);
+        // Reuse pre-allocated input tensor in place (0 heap allocations per 10 ms frame)
+        if Arc::get_mut(&mut self.spec_arc).is_none() {
+            if let Ok(fresh) = Tensor::zero::<f32>(&[1, 1, FREQ_BINS, 2]) {
+                self.spec_arc = Arc::new(fresh);
+            }
         }
-
-        let Ok(spec_arr) =
-            tract_ndarray::Array4::from_shape_vec((1, 1, FREQ_BINS, 2), spec_flat)
-        else {
+        let Some(spec_tensor) = Arc::get_mut(&mut self.spec_arc) else {
             output[..HOP_LEN].copy_from_slice(&aligned_noisy);
             return false;
         };
+        let Ok(spec_slice) = spec_tensor.as_slice_mut::<f32>() else {
+            output[..HOP_LEN].copy_from_slice(&aligned_noisy);
+            return false;
+        };
+        for (bin, c) in self.spec_in.iter().enumerate() {
+            spec_slice[bin * 2] = c.re;
+            spec_slice[bin * 2 + 1] = c.im;
+        }
 
-        let res = match self
+        let state_in = self
+            .state
+            .take()
+            .unwrap_or_else(|| self.initial_state.clone());
+
+        let mut res = match self
             .model
-            .run(tvec![spec_arr.into_tensor().into(), self.state.clone().into()])
+            .run(tvec![TValue::Const(Arc::clone(&self.spec_arc)), state_in])
         {
             Ok(r) => r,
             Err(_) => {
+                self.state = Some(self.initial_state.clone());
                 output[..HOP_LEN].copy_from_slice(&aligned_noisy);
                 return false;
             }
         };
+
+        if res.len() < 2 {
+            self.state = Some(self.initial_state.clone());
+            output[..HOP_LEN].copy_from_slice(&aligned_noisy);
+            return false;
+        }
+        let next_state = res.swap_remove(1);
+        self.state = Some(next_state);
 
         let Ok(enh_view) = res[0].to_array_view::<f32>() else {
             output[..HOP_LEN].copy_from_slice(&aligned_noisy);
@@ -178,8 +206,6 @@ impl DpdfNetEngine {
                 return false;
             }
         };
-
-        self.state = res[1].clone().into_tensor();
 
         for bin in 0..FREQ_BINS {
             let re = enh_slice[bin * 2];
@@ -273,4 +299,45 @@ fn parse_initial_state(meta: &HashMap<String, String>) -> Result<Vec<f32>, Strin
     init[..erb_size].copy_from_slice(&erb_init);
     init[erb_size..erb_size + spec_size].copy_from_slice(&spec_init);
     Ok(init)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::time::Instant;
+
+    #[test]
+    fn bench_dpdfnet_tensor_reuse() {
+        let model_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("models")
+            .join("dpdfnet2_48khz_hr.onnx");
+        if !model_path.exists() {
+            println!("[BENCH DPDFNet] skipped (model not found at {:?})", model_path);
+            return;
+        }
+        let mut engine = DpdfNetEngine::from_path(&model_path).expect("load dpdfnet");
+        let frame: Vec<f32> = (0..HOP_LEN)
+            .map(|i| ((i as f32) * 0.07).sin() * 0.1)
+            .collect();
+        let mut out = vec![0.0_f32; HOP_LEN];
+        // Warmup
+        for _ in 0..5 {
+            assert!(engine.process_frame(&frame, &mut out, 0.9));
+        }
+        const FRAMES: usize = 50; // 0.5 seconds of 48 kHz audio
+        let t0 = Instant::now();
+        for _ in 0..FRAMES {
+            assert!(engine.process_frame(&frame, &mut out, 0.9));
+        }
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        println!(
+            "[BENCH DPDFNet] {} frames (0.5s audio) in {:.2} ms ({:.3} ms/10ms_frame)",
+            FRAMES,
+            elapsed_ms,
+            elapsed_ms / (FRAMES as f64)
+        );
+        assert!(out.iter().all(|s| s.is_finite()));
+    }
 }

@@ -246,11 +246,43 @@ class QuickVolumeFlyout:
         self._last_tel: dict[str, Any] = {}
         self._state_dirty = False
         self._tk_root: Any = None
+        self._push_lock = threading.Lock()
+        self._push_pending: dict[str, tuple[Callable[..., Any], tuple[Any, ...]]] = {}
+        self._push_event = threading.Event()
+        self._push_thread: threading.Thread | None = None
+
+    def _enqueue_service_call(self, key: str, fn: Callable[..., Any], *args: Any) -> None:
+        with self._push_lock:
+            self._push_pending[key] = (fn, args)
+        self._push_event.set()
+
+    def _run_push_worker(self) -> None:
+        while self._running:
+            self._push_event.wait()
+            if not self._running:
+                break
+            self._push_event.clear()
+            while True:
+                with self._push_lock:
+                    if not self._push_pending:
+                        break
+                    items = list(self._push_pending.values())
+                    self._push_pending.clear()
+                for fn, args in items:
+                    try:
+                        fn(*args)
+                    except Exception:
+                        pass
 
     def start(self) -> None:
         if self._running:
             return
         self._running = True
+        self._push_event.clear()
+        self._push_thread = threading.Thread(
+            target=self._run_push_worker, name="LSDMixFlyoutPush", daemon=True
+        )
+        self._push_thread.start()
         self.service.add_telemetry_listener(self._on_telemetry)
         self._thread = threading.Thread(target=self._run_tk, name="LSDMixFlyoutTk", daemon=True)
         self._thread.start()
@@ -267,6 +299,7 @@ class QuickVolumeFlyout:
         if not self._running:
             return
         self._running = False
+        self._push_event.set()
         self.service.set_telemetry_consumer("flyout", False)
         self.service.remove_telemetry_listener(self._on_telemetry)
         self._cmd_q.put("quit")
@@ -405,6 +438,12 @@ class QuickVolumeFlyout:
 
         cm_canvas = tk.Canvas(footer, bg=th[0]["footer_bg"], height=24, bd=0, highlightthickness=0, cursor="hand2")
         cm_canvas.pack(fill="x", padx=14, pady=(0, 8))
+        cm_items = {
+            "track_bg": cm_canvas.create_line(8, 12, 306, 12, fill=th[0]["track_bg"], width=4, capstyle="round"),
+            "mid_tick": cm_canvas.create_line(157, 6, 157, 18, fill="#64748b", width=2),
+            "track_fill": cm_canvas.create_line(157, 12, 157, 12, fill="#38bdf8", width=4, capstyle="round", state="hidden"),
+            "thumb": cm_canvas.create_oval(151, 6, 163, 18, fill=th[0]["thumb_fill"], outline="#38bdf8", width=2),
+        }
 
         # ---- Channels Container ----
         channels_frame = tk.Frame(shell, bg=th[0]["bg"])
@@ -424,27 +463,20 @@ class QuickVolumeFlyout:
                 return
             last_push_ts[ch_id] = now
             val = max(0.0, min(1.0, pct / 100.0))
-            threading.Thread(
-                target=self.service.set_channel_volume,
-                args=(ch_id, val, None),
-                daemon=True,
-            ).start()
+            self._enqueue_service_call(f"vol:{ch_id}", self.service.set_channel_volume, ch_id, val, None)
 
         def _push_chatmix(bal: float, force: bool = False) -> None:
             now = time.monotonic()
             if not force and now - last_push_ts.get("chatmix", 0.0) < 0.025:
                 return
             last_push_ts["chatmix"] = now
-            threading.Thread(
-                target=self.service.set_chatmix,
-                args=(max(-1.0, min(1.0, bal)),),
-                daemon=True,
-            ).start()
+            self._enqueue_service_call("chatmix", self.service.set_chatmix, max(-1.0, min(1.0, bal)))
 
         def _draw_channel_slider(ch_id: str, vu_ratio: float = 0.0) -> None:
             t = th[0]
             w = row_widgets[ch_id]
             cv: tk.Canvas = w["canvas"]
+            items: dict[str, int] = w["items"]
             accent: str = w["accent"]
             pct = vol_values[ch_id]
             muted = mute_values[ch_id]
@@ -456,24 +488,28 @@ class QuickVolumeFlyout:
             usable = max(10, cw - pad * 2)
             x_thumb = pad + (pct / 100.0) * usable
             ty = 11
-
-            cv.delete("all")
-            cv.create_line(pad, ty, cw - pad, ty, fill=t["track_bg"], width=4, capstyle="round")
             fill_col = "#64748b" if muted else accent
+
+            cv.coords(items["track_bg"], pad, ty, cw - pad, ty)
+            cv.itemconfig(items["track_bg"], fill=t["track_bg"])
             if pct > 0:
-                cv.create_line(pad, ty, x_thumb, ty, fill=fill_col, width=4, capstyle="round")
+                cv.coords(items["track_fill"], pad, ty, x_thumb, ty)
+                cv.itemconfig(items["track_fill"], fill=fill_col, state="normal")
+            else:
+                cv.itemconfig(items["track_fill"], state="hidden")
             r = 6
-            cv.create_oval(
-                x_thumb - r, ty - r, x_thumb + r, ty + r,
-                fill=t["thumb_fill"],
-                outline=fill_col,
-                width=2,
-            )
+            cv.coords(items["thumb"], x_thumb - r, ty - r, x_thumb + r, ty + r)
+            cv.itemconfig(items["thumb"], fill=t["thumb_fill"], outline=fill_col)
+
             vy = 22
-            cv.create_line(pad, vy, cw - pad, vy, fill=t["vu_bg"], width=2, capstyle="round")
+            cv.coords(items["vu_bg"], pad, vy, cw - pad, vy)
+            cv.itemconfig(items["vu_bg"], fill=t["vu_bg"])
             if vu_ratio > 0.01 and not muted:
                 vx = pad + min(1.0, vu_ratio) * usable
-                cv.create_line(pad, vy, vx, vy, fill=accent, width=2, capstyle="round")
+                cv.coords(items["vu_fill"], pad, vy, vx, vy)
+                cv.itemconfig(items["vu_fill"], fill=accent, state="normal")
+            else:
+                cv.itemconfig(items["vu_fill"], state="hidden")
 
         def _draw_chatmix() -> None:
             t = th[0]
@@ -486,19 +522,18 @@ class QuickVolumeFlyout:
             mid = pad + usable * 0.5
             x_thumb = pad + ((cm_balance[0] + 1.0) * 0.5) * usable
 
-            cm_canvas.delete("all")
-            cm_canvas.create_line(pad, ty, cw - pad, ty, fill=t["track_bg"], width=4, capstyle="round")
-            cm_canvas.create_line(mid, ty - 6, mid, ty + 6, fill="#64748b", width=2)
+            cm_canvas.coords(cm_items["track_bg"], pad, ty, cw - pad, ty)
+            cm_canvas.itemconfig(cm_items["track_bg"], fill=t["track_bg"])
+            cm_canvas.coords(cm_items["mid_tick"], mid, ty - 6, mid, ty + 6)
             if abs(cm_balance[0]) > 0.01:
                 col = "#22c55e" if cm_balance[0] < 0 else "#38bdf8"
-                cm_canvas.create_line(mid, ty, x_thumb, ty, fill=col, width=4, capstyle="round")
+                cm_canvas.coords(cm_items["track_fill"], mid, ty, x_thumb, ty)
+                cm_canvas.itemconfig(cm_items["track_fill"], fill=col, state="normal")
+            else:
+                cm_canvas.itemconfig(cm_items["track_fill"], state="hidden")
             r = 6
-            cm_canvas.create_oval(
-                x_thumb - r, ty - r, x_thumb + r, ty + r,
-                fill=t["thumb_fill"],
-                outline="#38bdf8",
-                width=2,
-            )
+            cm_canvas.coords(cm_items["thumb"], x_thumb - r, ty - r, x_thumb + r, ty + r)
+            cm_canvas.itemconfig(cm_items["thumb"], fill=t["thumb_fill"])
             p = round(cm_balance[0] * 100)
             if p == 0:
                 cm_val_lbl.configure(text="CHATMIX · 50 / 50")
@@ -549,6 +584,13 @@ class QuickVolumeFlyout:
 
             sl_cv = tk.Canvas(bot, bg=th[0]["card_bg"], height=26, bd=0, highlightthickness=0, cursor="hand2")
             sl_cv.pack(side="left", fill="x", expand=True)
+            sl_items = {
+                "track_bg": sl_cv.create_line(8, 11, 250, 11, fill=th[0]["track_bg"], width=4, capstyle="round"),
+                "track_fill": sl_cv.create_line(8, 11, 250, 11, fill=accent, width=4, capstyle="round"),
+                "thumb": sl_cv.create_oval(244, 5, 256, 17, fill=th[0]["thumb_fill"], outline=accent, width=2),
+                "vu_bg": sl_cv.create_line(8, 22, 250, 22, fill=th[0]["vu_bg"], width=2, capstyle="round"),
+                "vu_fill": sl_cv.create_line(8, 22, 8, 22, fill=accent, width=2, capstyle="round", state="hidden"),
+            }
 
             row_widgets[ch_id] = {
                 "card": card,
@@ -559,6 +601,7 @@ class QuickVolumeFlyout:
                 "pct": pct_lbl,
                 "mute": mute_lbl,
                 "canvas": sl_cv,
+                "items": sl_items,
                 "accent": accent,
                 "is_master": ch["is_master"],
             }
@@ -612,11 +655,9 @@ class QuickVolumeFlyout:
                     )
                     _draw_channel_slider(cid)
                     val = max(0.0, min(1.0, vol_values[cid] / 100.0))
-                    threading.Thread(
-                        target=self.service.set_channel_volume,
-                        args=(cid, val, new_m),
-                        daemon=True,
-                    ).start()
+                    self._enqueue_service_call(
+                        f"vol:{cid}", self.service.set_channel_volume, cid, val, new_m
+                    )
 
                 canvas.bind("<Button-1>", _on_down)
                 canvas.bind("<B1-Motion>", _on_drag)

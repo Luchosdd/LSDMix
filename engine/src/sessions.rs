@@ -4,9 +4,10 @@
 //! Runs cleanly in MTA (`COINIT_MULTITHREADED`) with deterministic RAII COM pointer release.
 
 use serde::Serialize;
-use std::cell::Cell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Media::Audio::{
     eRender, AudioSessionStateActive, AudioSessionStateExpired, IAudioSessionControl2,
@@ -57,13 +58,20 @@ fn clean_display_name(exe: &str) -> String {
     }
 }
 
-fn process_exe_name(pid: u32) -> Option<String> {
+const PID_CACHE_TTL: Duration = Duration::from_secs(60);
+
+struct CachedExeEntry {
+    exe: Option<(String, String)>, // (original_name, lowercase_key)
+    cached_at: Instant,
+}
+
+fn query_process_exe_name(pid: u32) -> Option<(String, String)> {
     if pid <= 4 {
         return None;
     }
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let mut buf = vec![0u16; 512];
+        let mut buf = [0u16; 512];
         let mut len = buf.len() as u32;
         let res = QueryFullProcessImageNameW(
             handle,
@@ -76,15 +84,50 @@ fn process_exe_name(pid: u32) -> Option<String> {
             return None;
         }
         let full = String::from_utf16_lossy(&buf[..len as usize]);
-        Path::new(&full)
+        let exe = Path::new(&full)
             .file_name()
-            .and_then(|s| s.to_str())
-            .map(|s| s.to_string())
+            .and_then(|s| s.to_str())?
+            .to_string();
+        let exe_key = exe.to_lowercase();
+        Some((exe, exe_key))
     }
 }
 
 thread_local! {
     static COM_MTA_INITIALIZED: Cell<bool> = const { Cell::new(false) };
+    static PID_EXE_CACHE: RefCell<HashMap<u32, CachedExeEntry>> = RefCell::new(HashMap::new());
+}
+
+fn cached_process_exe(pid: u32, now: Instant) -> Option<(String, String)> {
+    if pid <= 4 {
+        return None;
+    }
+    PID_EXE_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some(entry) = cache.get(&pid) {
+            if now.duration_since(entry.cached_at) < PID_CACHE_TTL {
+                return entry.exe.clone();
+            }
+        }
+        let resolved = query_process_exe_name(pid);
+        cache.insert(
+            pid,
+            CachedExeEntry {
+                exe: resolved.clone(),
+                cached_at: now,
+            },
+        );
+        resolved
+    })
+}
+
+fn prune_pid_cache(seen_pids: &HashSet<u32>, now: Instant) {
+    PID_EXE_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        cache.retain(|pid, entry| {
+            seen_pids.contains(pid) && now.duration_since(entry.cached_at) < PID_CACHE_TTL
+        });
+    });
 }
 
 fn ensure_com_mta_once() {
@@ -112,6 +155,8 @@ pub fn list_audio_sessions() -> Result<Vec<AudioSessionItem>, String> {
 
         let dev_count = collection.GetCount().unwrap_or(0);
         let mut grouped: HashMap<String, AudioSessionItem> = HashMap::new();
+        let mut seen_pids: HashSet<u32> = HashSet::new();
+        let now = Instant::now();
 
         for d_idx in 0..dev_count {
             let Ok(device) = collection.Item(d_idx) else {
@@ -147,10 +192,12 @@ pub fn list_audio_sessions() -> Result<Vec<AudioSessionItem>, String> {
                     continue;
                 };
                 let pid = ctl2.GetProcessId().unwrap_or(0);
-                let Some(exe) = process_exe_name(pid) else {
+                if pid > 4 {
+                    seen_pids.insert(pid);
+                }
+                let Some((exe, exe_key)) = cached_process_exe(pid, now) else {
                     continue;
                 };
-                let exe_key = exe.to_lowercase();
                 if EXCLUDED_EXES.contains(&exe_key.as_str()) {
                     continue;
                 }
@@ -179,6 +226,8 @@ pub fn list_audio_sessions() -> Result<Vec<AudioSessionItem>, String> {
             }
         }
 
+        prune_pid_cache(&seen_pids, now);
+
         let mut items: Vec<AudioSessionItem> = grouped.into_values().collect();
         items.sort_by(|a, b| {
             b.active
@@ -204,6 +253,7 @@ pub fn apply_session_volumes(volumes: &HashMap<String, (f32, bool)>) -> Result<(
             .map_err(|e| format!("EnumAudioEndpoints failed: {e}"))?;
 
         let dev_count = collection.GetCount().unwrap_or(0);
+        let now = Instant::now();
         for d_idx in 0..dev_count {
             let Ok(device) = collection.Item(d_idx) else {
                 continue;
@@ -224,10 +274,9 @@ pub fn apply_session_volumes(volumes: &HashMap<String, (f32, bool)>) -> Result<(
                     continue;
                 };
                 let pid = ctl2.GetProcessId().unwrap_or(0);
-                let Some(exe) = process_exe_name(pid) else {
+                let Some((_exe, exe_key)) = cached_process_exe(pid, now) else {
                     continue;
                 };
-                let exe_key = exe.to_lowercase();
                 let Some(&(target_vol, target_mute)) = volumes.get(&exe_key) else {
                     continue;
                 };

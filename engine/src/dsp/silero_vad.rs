@@ -6,6 +6,7 @@
 
 use crate::dsp::resolve_model_file;
 use std::path::Path;
+use std::sync::Arc;
 use tract_onnx::prelude::*;
 
 const VAD_CHUNK_16K: usize = 512; // 32 ms @ 16 kHz
@@ -16,8 +17,10 @@ type RunnableVad = SimplePlan<TypedFact, Box<dyn TypedOp>, Graph<TypedFact, Box<
 
 pub struct SileroVad {
     model: RunnableVad,
-    state: Tensor,
-    sr_tensor: Tensor,
+    zero_state: TValue,
+    state: Option<TValue>,
+    sr_val: TValue,
+    input_arc: Arc<Tensor>,
     context: [f32; VAD_CONTEXT_16K],
     fifo_16k: Vec<f32>,
     prev_sample_48k: f32,
@@ -45,13 +48,21 @@ impl SileroVad {
             })
             .map_err(|e| format!("Error cargando Silero VAD: {e}"))?;
 
-        let state = tract_ndarray::Array3::<f32>::zeros((2, 1, 128)).into_tensor();
-        let sr_tensor = rctensor0(16000_i64).into_tensor();
+        let zero_state: TValue = tract_ndarray::Array3::<f32>::zeros((2, 1, 128))
+            .into_tensor()
+            .into();
+        let sr_val = TValue::Const(rctensor0(16000_i64));
+        let input_arc = Arc::new(
+            Tensor::zero::<f32>(&[1, VAD_INPUT_LEN])
+                .map_err(|e| format!("Error reservando tensor Silero VAD: {e}"))?,
+        );
 
         Ok(Self {
             model,
-            state,
-            sr_tensor,
+            zero_state: zero_state.clone(),
+            state: Some(zero_state),
+            sr_val,
+            input_arc,
             context: [0.0; VAD_CONTEXT_16K],
             fifo_16k: Vec::with_capacity(1024),
             prev_sample_48k: 0.0,
@@ -72,21 +83,35 @@ impl SileroVad {
         }
 
         while self.fifo_16k.len() >= VAD_CHUNK_16K {
-            let mut input_vec = Vec::with_capacity(VAD_INPUT_LEN);
-            input_vec.extend_from_slice(&self.context);
-            input_vec.extend_from_slice(&self.fifo_16k[..VAD_CHUNK_16K]);
+            if Arc::get_mut(&mut self.input_arc).is_none() {
+                if let Ok(fresh) = Tensor::zero::<f32>(&[1, VAD_INPUT_LEN]) {
+                    self.input_arc = Arc::new(fresh);
+                }
+            }
+            if let Some(inp_tensor) = Arc::get_mut(&mut self.input_arc) {
+                if let Ok(inp_slice) = inp_tensor.as_slice_mut::<f32>() {
+                    inp_slice[..VAD_CONTEXT_16K].copy_from_slice(&self.context);
+                    inp_slice[VAD_CONTEXT_16K..VAD_INPUT_LEN]
+                        .copy_from_slice(&self.fifo_16k[..VAD_CHUNK_16K]);
+                }
+            }
 
             self.context
                 .copy_from_slice(&self.fifo_16k[VAD_CHUNK_16K - VAD_CONTEXT_16K..VAD_CHUNK_16K]);
             self.fifo_16k.drain(..VAD_CHUNK_16K);
 
-            if let Ok(inp_arr) = tract_ndarray::Array2::from_shape_vec((1, VAD_INPUT_LEN), input_vec)
-            {
-                if let Ok(res) = self.model.run(tvec![
-                    inp_arr.into_tensor().into(),
-                    self.state.clone().into(),
-                    self.sr_tensor.clone().into(),
-                ]) {
+            let state_in = self.state.take().unwrap_or_else(|| self.zero_state.clone());
+            match self.model.run(tvec![
+                TValue::Const(Arc::clone(&self.input_arc)),
+                state_in,
+                self.sr_val.clone(),
+            ]) {
+                Ok(mut res) => {
+                    if res.len() > 1 {
+                        self.state = Some(res.swap_remove(1));
+                    } else {
+                        self.state = Some(self.zero_state.clone());
+                    }
                     if let Ok(prob_view) = res[0].to_array_view::<f32>() {
                         if let Some(&p) = prob_view.iter().next() {
                             if p.is_finite() {
@@ -94,13 +119,55 @@ impl SileroVad {
                             }
                         }
                     }
-                    if res.len() > 1 {
-                        self.state = res[1].clone().into_tensor();
-                    }
+                }
+                Err(_) => {
+                    self.state = Some(self.zero_state.clone());
                 }
             }
         }
 
         self.last_prob
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::time::Instant;
+
+    #[test]
+    fn bench_silero_vad_tensor_reuse() {
+        let model_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("models")
+            .join("silero_vad.onnx");
+        if !model_path.exists() {
+            println!("[BENCH Silero] skipped (model not found at {:?})", model_path);
+            return;
+        }
+        let mut vad = SileroVad::from_path(&model_path).expect("load silero");
+        let frame: Vec<f32> = (0..480)
+            .map(|i| ((i as f32) * 0.05).sin() * 0.15)
+            .collect();
+        // Warmup
+        for _ in 0..10 {
+            let _ = vad.update_48k(&frame);
+        }
+        let t0 = Instant::now();
+        let mut last = 0.0_f32;
+        const FRAMES: usize = 300; // 3.0 seconds of audio (~93 VAD inferences)
+        for _ in 0..FRAMES {
+            last = vad.update_48k(&frame);
+        }
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        println!(
+            "[BENCH Silero] {} frames (3.0s audio) in {:.2} ms ({:.3} ms/10ms_frame, prob={:.3})",
+            FRAMES,
+            elapsed_ms,
+            elapsed_ms / (FRAMES as f64),
+            last
+        );
+        assert!((0.0..=1.0).contains(&last));
     }
 }

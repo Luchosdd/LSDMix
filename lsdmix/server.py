@@ -123,46 +123,7 @@ def create_app(
 
     @app.get("/api/presets")
     def list_presets(channel: str | None = None, q: str | None = None) -> dict[str, Any]:
-        all_p = service.store.get_all_presets()
-        if channel:
-            if channel in ("media", "aux"):
-                allowed = {channel, "game"}
-            else:
-                allowed = {channel}
-            all_p = [p for p in all_p if p.get("channel") in allowed]
-
-        if q:
-            ql = q.strip().lower()
-            all_p = [p for p in all_p if ql in p.get("name", "").lower()]
-
-        all_p.sort(
-            key=lambda p: (
-                0 if (channel and p.get("channel") == channel) else 1,
-                0 if (p.get("name", "").strip().lower() == "predeterminado") else 1,
-                0 if p.get("is_custom") else 1,
-                0 if p.get("is_favorite") else 1,
-                p.get("name", "").lower(),
-            )
-        )
-        if channel:
-            deduped: list[dict[str, Any]] = []
-            seen_names: set[str] = set()
-            for p in all_p:
-                key = p.get("name", "").strip().lower()
-                if key in seen_names:
-                    continue
-                seen_names.add(key)
-                deduped.append(p)
-            all_p = deduped
-            all_p.sort(
-                key=lambda p: (
-                    0 if (p.get("name", "").strip().lower() == "predeterminado") else 1,
-                    0 if p.get("is_custom") else 1,
-                    0 if (p.get("channel") == channel) else 1,
-                    p.get("name", "").lower(),
-                )
-            )
-        return {"count": len(all_p), "presets": all_p}
+        return service.get_presets_cached(channel=channel, q=q)
 
     @app.post("/api/mixer/volume")
     async def set_volume(req: VolumeRequest) -> dict[str, Any]:

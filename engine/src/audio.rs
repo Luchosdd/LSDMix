@@ -671,12 +671,30 @@ fn bytes_to_f32_vec(bytes: &[u8], out: &mut Vec<f32>) {
     }
 }
 
-fn f32_slice_to_bytes(samples: &[f32], out: &mut Vec<u8>) {
-    out.clear();
-    out.reserve(samples.len() * 4);
-    for &s in samples {
-        out.extend_from_slice(&s.to_le_bytes());
+#[inline]
+fn f32_slice_as_le_bytes(samples: &[f32]) -> &[u8] {
+    const _: () = assert!(cfg!(target_endian = "little"));
+    // Safety: x86_64 Windows is strictly little-endian, f32 has no padding bits,
+    // and the returned byte slice borrows `samples` with identical lifetime.
+    unsafe {
+        std::slice::from_raw_parts(
+            samples.as_ptr() as *const u8,
+            std::mem::size_of_val(samples),
+        )
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChatMixRole {
+    None,
+    Game,
+    Chat,
+}
+
+struct MasterBusSlot {
+    role: ChatMixRole,
+    bridge: Arc<SharedBusBridge>,
+    prev_gain: f32,
 }
 
 fn rms_dbfs_stereo(samples: &[f32]) -> f32 {
@@ -872,7 +890,27 @@ fn run_master_render_worker(
     let _ = initialize_mta();
     elevate_realtime_thread(true);
 
-    let mut prev_gains: HashMap<String, f32> = HashMap::new();
+    // Pre-build flat Vec<MasterBusSlot> once: zero HashMap lookups or String clones in TIME_CRITICAL loop
+    let mut bus_slots: Vec<MasterBusSlot> = buses
+        .into_iter()
+        .map(|(bus_id, bridge)| {
+            let role = match bus_id.as_str() {
+                "game" => ChatMixRole::Game,
+                "chat" => ChatMixRole::Chat,
+                _ => ChatMixRole::None,
+            };
+            let init_gain = if bridge.muted.load(Ordering::Relaxed) {
+                0.0
+            } else {
+                bridge.volume()
+            };
+            MasterBusSlot {
+                role,
+                bridge,
+                prev_gain: init_gain,
+            }
+        })
+        .collect();
     let mut prev_sidetone_gain: f32 = 0.0;
 
     while !stop.load(Ordering::Relaxed) {
@@ -881,9 +919,9 @@ fn run_master_render_worker(
             continue;
         };
         let master_rate = query_native_rate(&device);
-        for bridge in buses.values() {
-            let srate = bridge.source_rate.load(Ordering::Relaxed) as usize;
-            if let Ok(mut q) = bridge.queue.lock() {
+        for slot in &bus_slots {
+            let srate = slot.bridge.source_rate.load(Ordering::Relaxed) as usize;
+            if let Ok(mut q) = slot.bridge.queue.lock() {
                 q.set_rates(srate.max(8000) as f64, master_rate as f64);
             }
         }
@@ -939,7 +977,6 @@ fn run_master_render_worker(
         let mut master_limiter = LookaheadLimiter::new(master_rate, STEREO_CHANNELS, -0.3);
         let mut mix_buf = vec![0.0_f32; buf_frames * STEREO_CHANNELS];
         let mut bus_scratch = vec![0.0_f32; buf_frames * STEREO_CHANNELS];
-        let mut out_bytes = Vec::with_capacity(buf_frames * blockalign);
         let mut last_tick = Instant::now();
 
         while !stop.load(Ordering::Relaxed) {
@@ -974,19 +1011,20 @@ fn run_master_render_worker(
             let balance = f32::from_bits(chatmix_bits.load(Ordering::Relaxed));
             let (game_cmix, chat_cmix) = chatmix_gains(balance);
 
-            for (bus_id, bridge) in &buses {
-                let cmix_mul = match bus_id.as_str() {
-                    "game" => game_cmix,
-                    "chat" => chat_cmix,
-                    _ => 1.0,
+            for slot in &mut bus_slots {
+                let cmix_mul = match slot.role {
+                    ChatMixRole::Game => game_cmix,
+                    ChatMixRole::Chat => chat_cmix,
+                    ChatMixRole::None => 1.0,
                 };
+                let bridge = &slot.bridge;
                 let target_gain = if bridge.muted.load(Ordering::Relaxed) {
                     0.0
                 } else {
                     bridge.volume() * cmix_mul * master_vol
                 };
-                let from_gain = prev_gains.get(bus_id).copied().unwrap_or(target_gain);
-                prev_gains.insert(bus_id.clone(), target_gain);
+                let from_gain = slot.prev_gain;
+                slot.prev_gain = target_gain;
 
                 let last_pkt = bridge.last_packet_ms.load(Ordering::Relaxed);
                 let idle_ms = now_ms.wrapping_sub(last_pkt);
@@ -1092,8 +1130,10 @@ fn run_master_render_worker(
 
             master_limiter.process_interleaved(&mut mix_buf[..need_samples]);
 
-            f32_slice_to_bytes(&mix_buf[..need_samples], &mut out_bytes);
-            if render.write_to_device(&out_bytes, None).is_err() {
+            if render
+                .write_to_device(f32_slice_as_le_bytes(&mix_buf[..need_samples]), None)
+                .is_err()
+            {
                 break;
             }
         }
@@ -1129,14 +1169,20 @@ fn run_mic_pipeline(
         }));
     }
 
-    // Channel from WASAPI capture thread -> DeepFilterNet3 DSP thread
-    let (pcm_tx, pcm_rx) = mpsc::sync_channel::<Vec<f32>>(64);
+    // Recycled buffer pool between TIME_CRITICAL capture thread and DSP thread (0 steady-state allocs)
+    const MIC_POOL_SLOTS: usize = 16;
+    let (pcm_tx, pcm_rx) = mpsc::sync_channel::<Vec<f32>>(32);
+    let (recycle_tx, recycle_rx) = mpsc::sync_channel::<Vec<f32>>(32);
+    for _ in 0..MIC_POOL_SLOTS {
+        let _ = recycle_tx.try_send(Vec::with_capacity(2400));
+    }
 
     let dsp_ctrl = Arc::clone(&ctrl);
     let dsp_vmic_q = Arc::clone(&vmic_queue);
     let has_vmic = vmic_handle.is_some();
     let dsp_init_cfg = cfg.dsp.clone();
     let dsp_stop = Arc::clone(&stop);
+    let dsp_recycle_tx = recycle_tx.clone();
 
     let dsp_handle = thread::spawn(move || {
         elevate_realtime_thread(false); // THREAD_PRIORITY_HIGHEST for neural inference
@@ -1159,6 +1205,7 @@ fn run_mic_pipeline(
             match pcm_rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(chunk) => {
                     chain.process_mono_48k(&chunk, &mut out_mono);
+                    let _ = dsp_recycle_tx.try_send(chunk);
                     if !out_mono.is_empty() {
                         if let Ok(mut t) = dsp_ctrl.telemetry.try_lock() {
                             *t = chain.telemetry();
@@ -1252,9 +1299,13 @@ fn run_mic_pipeline(
                         match capture.read_from_device(&mut raw_bytes[..needed_bytes]) {
                             Ok((read_frames, _)) if read_frames > 0 => {
                                 let actual_bytes = (read_frames as usize) * blockalign;
-                                let mut in_mono = Vec::with_capacity(read_frames as usize);
+                                let mut in_mono = recycle_rx
+                                    .try_recv()
+                                    .unwrap_or_else(|_| Vec::with_capacity((read_frames as usize).max(2400)));
                                 bytes_to_f32_vec(&raw_bytes[..actual_bytes], &mut in_mono);
-                                let _ = pcm_tx.try_send(in_mono);
+                                if let Err(mpsc::TrySendError::Full(returned)) = pcm_tx.try_send(in_mono) {
+                                    let _ = recycle_tx.try_send(returned);
+                                }
                             }
                             Ok(_) => break,
                             Err(_) => {
@@ -1346,7 +1397,6 @@ fn run_virtual_mic_render_worker(
         }
 
         let mut scratch = vec![0.0_f32; buf_frames * STEREO_CHANNELS];
-        let mut out_bytes = Vec::with_capacity(buf_frames * blockalign);
         let mut last_tick = Instant::now();
 
         while !stop.load(Ordering::Relaxed) {
@@ -1373,12 +1423,30 @@ fn run_virtual_mic_render_worker(
                 q.pop_into(&mut scratch[..need_samples], avail_frames, 1.0, 1.0);
             }
 
-            f32_slice_to_bytes(&scratch[..need_samples], &mut out_bytes);
-            if render.write_to_device(&out_bytes, None).is_err() {
+            if render
+                .write_to_device(f32_slice_as_le_bytes(&scratch[..need_samples]), None)
+                .is_err()
+            {
                 break;
             }
         }
 
         let _ = client.stop_stream();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::f32_slice_as_le_bytes;
+
+    #[test]
+    fn zero_copy_f32_bytes_matches_le_encoding() {
+        let samples = [-1.0_f32, -0.25, 0.0, 0.5, 0.999];
+        let zero_copy = f32_slice_as_le_bytes(&samples);
+        let mut expected = Vec::with_capacity(samples.len() * 4);
+        for &s in &samples {
+            expected.extend_from_slice(&s.to_le_bytes());
+        }
+        assert_eq!(zero_copy, expected.as_slice());
     }
 }

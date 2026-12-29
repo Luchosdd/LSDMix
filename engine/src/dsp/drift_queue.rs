@@ -286,3 +286,123 @@ fn hermite4(y0: f32, y1: f32, y2: f32, y3: f32, t: f32) -> f32 {
     let c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
     ((c3 * t + c2) * t + c1) * t + y1
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn drift_queue_push_pop_and_muted_fast_path() {
+        let mut q = DriftQueue::new(14400, 2, 48000.0, 48000.0, 1080.0);
+        let block = vec![0.25_f32; 480 * 2];
+        let mut out = vec![0.0_f32; 480 * 2];
+
+        // Pre-fill past 1080 frames
+        for _ in 0..4 {
+            q.push(&block, 480, 2);
+        }
+        assert!(!q.is_buffering());
+        let written = q.pop_into(&mut out, 480, 1.0, 1.0);
+        assert_eq!(written, 480);
+        assert!(out.iter().any(|&s| s.abs() > 0.05));
+
+        // Steady-state muted fast-path advances queue without producing samples
+        let avail_before = q.available_source_frames();
+        let written_muted = q.pop_into(&mut out, 480, 0.0, 0.0);
+        assert_eq!(written_muted, 0);
+        assert!(q.available_source_frames() < avail_before);
+    }
+
+    #[test]
+    fn bench_drift_queue_throughput_and_mutex_contention() {
+        // 1. Single-thread 480-frame (10 ms @ 48 kHz) stereo push + steer + pop throughput
+        let mut q = DriftQueue::new(14400, 2, 48000.0, 48000.0, 1080.0);
+        let in_block = vec![0.2_f32; 480 * 2];
+        let mut out_block = vec![0.0_f32; 480 * 2];
+        for _ in 0..4 {
+            q.push(&in_block, 480, 2);
+        }
+
+        const ITERS: usize = 10_000;
+        let t0 = Instant::now();
+        let mut acc = 0.0_f32;
+        for _ in 0..ITERS {
+            q.push(&in_block, 480, 2);
+            q.steer_internal(0.01);
+            let w = q.pop_into(&mut out_block, 480, 1.0, 1.0);
+            if w > 0 {
+                acc += out_block[0];
+            }
+        }
+        let elapsed_ns = t0.elapsed().as_nanos() as f64;
+        let ns_per_block = elapsed_ns / (ITERS as f64);
+
+        // 2. Two-thread producer/consumer Mutex contention at realistic 100 Hz (10 ms) & 1000 Hz stress
+        let shared = Arc::new(Mutex::new(DriftQueue::new(14400, 2, 48000.0, 48000.0, 1080.0)));
+        {
+            let mut g = shared.lock().unwrap();
+            for _ in 0..4 {
+                g.push(&in_block, 480, 2);
+            }
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let prod_q = Arc::clone(&shared);
+        let prod_stop = Arc::clone(&stop);
+        let prod_block = in_block.clone();
+
+        let prod = thread::spawn(move || {
+            let mut tries = 0usize;
+            let mut contended = 0usize;
+            while !prod_stop.load(Ordering::Relaxed) {
+                tries += 1;
+                if prod_q.try_lock().is_err() {
+                    contended += 1;
+                }
+                if let Ok(mut g) = prod_q.lock() {
+                    g.push(&prod_block, 480, 2);
+                }
+                thread::sleep(Duration::from_millis(1)); // 10x harsher than real 10 ms WASAPI cadence
+            }
+            (tries, contended)
+        });
+
+        let mut lock_waits_ns: Vec<u64> = Vec::with_capacity(200);
+        let mut cons_contended = 0usize;
+        for _ in 0..200 {
+            let lt0 = Instant::now();
+            let guard = match shared.try_lock() {
+                Ok(g) => g,
+                Err(_) => {
+                    cons_contended += 1;
+                    shared.lock().unwrap()
+                }
+            };
+            let wait_ns = lt0.elapsed().as_nanos() as u64;
+            lock_waits_ns.push(wait_ns);
+            let mut g = guard;
+            g.steer_internal(0.01);
+            let _ = g.pop_into(&mut out_block, 480, 1.0, 1.0);
+            drop(g);
+            thread::sleep(Duration::from_millis(1)); // 10x harsher than real 10 ms WASAPI cadence
+        }
+        stop.store(true, Ordering::Relaxed);
+        let (prod_tries, prod_contended) = prod.join().unwrap();
+
+        lock_waits_ns.sort_unstable();
+        let p50 = lock_waits_ns[lock_waits_ns.len() / 2];
+        let p99 = lock_waits_ns[(lock_waits_ns.len() * 99) / 100];
+        let max_ns = *lock_waits_ns.last().unwrap_or(&0);
+        let cons_pct = (cons_contended as f64) * 100.0 / (lock_waits_ns.len() as f64);
+        let prod_pct = (prod_contended as f64) * 100.0 / (prod_tries.max(1) as f64);
+
+        println!(
+            "[BENCH DriftQueue] single_thread={:.1} ns/10ms_block (checksum={:.2}) | 10x_stress_mutex: cons_contended={:.2}% prod_contended={:.2}% lock_wait p50={}ns p99={}ns max={}ns",
+            ns_per_block, acc, cons_pct, prod_pct, p50, p99, max_ns
+        );
+        assert!(ns_per_block < 200_000.0); // sanity: must be far below 10 ms budget
+    }
+}
