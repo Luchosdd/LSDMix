@@ -24,6 +24,10 @@ CHANGELOG: list[dict[str, Any]] = [
         "items": [
             {
                 "type": "fix",
+                "text": "Restauración completa del audio al salir de LSDMix: al cerrar desde la bandeja, todas las apps y juegos (activos o ya cerrados) que apuntaban a cables virtuales vuelven automáticamente a tus auriculares predeterminados.",
+            },
+            {
+                "type": "fix",
                 "text": "Corrección del error de .NET/pythonnet al descomprimir el ZIP desde el Explorador de Windows (incluye LSDMix.exe.config, auto-desbloqueo de Zone.Identifier y apertura segura en navegador como respaldo si WebView2 falla).",
             },
             {

@@ -505,6 +505,134 @@ class Phase4UpdatesAndDiagnosticsTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         mocked_open.assert_called_once_with("http://127.0.0.1:18820")
 
+    def test_restore_routes_on_exit_tracks_prepersisted_and_clears_registry(self) -> None:
+        import os
+        import sys
+        from lsdmix.app_router import RENDER_SUFFIX, clear_persisted_endpoints_for_devices
+
+        vbus_game = "{0.0.0.00000000}.{aaaaaaaa-1111-2222-3333-444444444444}"
+        vbus_media = "{0.0.0.00000000}.{bbbbbbbb-1111-2222-3333-444444444444}"
+        master_dev = "{0.0.0.00000000}.{cccccccc-1111-2222-3333-444444444444}"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = ConfigStore(state_path=Path(tmpdir) / "state.json")
+            svc = LSDMixService(store=store)
+            svc.store.state["settings"]["auto_route_apps"] = True
+            svc.store.state["settings"]["restore_routes_on_exit"] = True
+            svc.store.state["devices"]["master_output_device"] = master_dev
+            svc.store.state["devices"]["bus_devices"]["game"] = vbus_game
+            svc.store.state["devices"]["bus_devices"]["media"] = vbus_media
+            svc.store.state["app_rules"]["zen.exe"] = "media"
+
+            endpoints: dict[int, str | None] = {
+                101: vbus_media,  # already persisted on virtual bus before LSDMix started
+                102: vbus_game,   # live PID on virtual bus NOT in _routed_originals
+                103: vbus_game,   # stale _routed_originals pointing to a virtual bus
+                104: master_dev,  # unrelated physical endpoint
+            }
+            set_calls: list[tuple[int, str | None]] = []
+
+            class _FakeRouter:
+                available = True
+
+                def get_process_render_endpoint(self, pid: int) -> str | None:
+                    return endpoints.get(pid)
+
+                def set_process_render_endpoint(self, pid: int, ep: str | None) -> bool:
+                    set_calls.append((pid, ep))
+                    endpoints[pid] = ep
+                    return True
+
+                def close(self) -> None:
+                    pass
+
+            class _FakeEngine:
+                latest_telemetry: dict = {}
+
+                def request_sessions(self, timeout: float = 0.6) -> list[dict]:
+                    return [
+                        {"exe": "zen.exe", "exe_key": "zen.exe", "pids": [101], "active": True},
+                        {"exe": "game.exe", "exe_key": "game.exe", "pids": [102], "active": True},
+                        {"exe": "other.exe", "exe_key": "other.exe", "pids": [104], "active": True},
+                    ]
+
+                def set_session_volumes(self, *_args) -> None:
+                    pass
+
+                def stop(self) -> None:
+                    pass
+
+            svc._router = _FakeRouter()  # type: ignore[assignment]
+            svc._engine = _FakeEngine()  # type: ignore[assignment]
+            svc._engine_running = True
+
+            # Pre-persisted PID must be tracked with original=None
+            sessions_init = [{"exe": "zen.exe", "exe_key": "zen.exe", "pids": [101], "active": True}]
+            with svc._lock:
+                svc._sync_app_routing_locked(sessions_init)
+            self.assertIn(101, svc._routed_originals)
+            self.assertIsNone(svc._routed_originals[101])
+
+            # Inject a stale virtual-bus original for PID 103
+            svc._routed_originals[103] = vbus_game
+
+            with (
+                mock.patch("lsdmix.service._is_pid_alive", return_value=True),
+                mock.patch("lsdmix.service.clear_persisted_endpoints_for_devices") as mocked_clear,
+            ):
+                svc.stop()
+
+            self.assertEqual(endpoints[101], None)
+            self.assertEqual(endpoints[102], None)
+            self.assertEqual(endpoints[103], None)
+            self.assertEqual(endpoints[104], master_dev)
+            mocked_clear.assert_called_once()
+            cleared_ids = mocked_clear.call_args.args[0]
+            self.assertEqual(cleared_ids, {vbus_game.lower(), vbus_media.lower()})
+            self.assertNotIn(master_dev.lower(), cleared_ids)
+
+        if sys.platform == "win32":
+            import winreg
+
+            test_root = rf"Software\LSDMix_UnitTest_DefaultEndpoint_{os.getpid()}"
+            app_vbus = rf"{test_root}\app_vbus"
+            app_phys = rf"{test_root}\app_phys"
+            try:
+                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, app_vbus) as k:
+                    winreg.SetValueEx(k, "", 0, winreg.REG_SZ, r"\Device\HarddiskVolume3\Test\zen.exe")
+                    val = rf"\\?\SWD#MMDEVAPI#{vbus_media}{RENDER_SUFFIX}"
+                    winreg.SetValueEx(k, "000_000", 0, winreg.REG_SZ, val)
+                    winreg.SetValueEx(k, "000_000_p", 0, winreg.REG_SZ, "{GUID}")
+                    winreg.SetValueEx(k, "001_000", 0, winreg.REG_SZ, val)
+                    winreg.SetValueEx(k, "001_000_p", 0, winreg.REG_SZ, "{GUID}")
+                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, app_phys) as k:
+                    winreg.SetValueEx(k, "", 0, winreg.REG_SZ, r"\Device\HarddiskVolume3\Test\other.exe")
+                    val = rf"\\?\SWD#MMDEVAPI#{master_dev}{RENDER_SUFFIX}"
+                    winreg.SetValueEx(k, "000_000", 0, winreg.REG_SZ, val)
+                    winreg.SetValueEx(k, "000_000_p", 0, winreg.REG_SZ, "{GUID}")
+
+                removed = clear_persisted_endpoints_for_devices({vbus_media}, reg_subkey=test_root)
+                self.assertEqual(removed, 2)
+
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, app_vbus, 0, winreg.KEY_READ) as k:
+                    default_val, _ = winreg.QueryValueEx(k, "")
+                    self.assertIn("zen.exe", default_val)
+                    for name in ("000_000", "000_000_p", "001_000", "001_000_p"):
+                        with self.assertRaises(FileNotFoundError):
+                            winreg.QueryValueEx(k, name)
+
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, app_phys, 0, winreg.KEY_READ) as k:
+                    kept_val, _ = winreg.QueryValueEx(k, "000_000")
+                    self.assertIn(master_dev, kept_val)
+                    kept_p, _ = winreg.QueryValueEx(k, "000_000_p")
+                    self.assertEqual(kept_p, "{GUID}")
+            finally:
+                for sub in (app_vbus, app_phys, test_root):
+                    try:
+                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
+                    except OSError:
+                        pass
+
 
 if __name__ == "__main__":
     unittest.main()

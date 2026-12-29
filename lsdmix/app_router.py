@@ -10,7 +10,14 @@ from __future__ import annotations
 import ctypes
 from ctypes import POINTER, Structure, byref, c_int, c_uint32, c_ulong, c_void_p, c_wchar_p
 import subprocess
+import sys
+import threading
 from typing import Any
+
+if sys.platform == "win32":
+    import winreg
+else:
+    winreg = None  # type: ignore[assignment]
 
 HRESULT = ctypes.c_long
 
@@ -89,8 +96,15 @@ class WindowsAppRouter:
     def __init__(self) -> None:
         self._combase = ctypes.WinDLL("combase", use_last_error=False)
         self._setup_prototypes()
+        self._thread_local = threading.local()
         self._factory = c_void_p(None)
         self._init_factory()
+
+    def _ensure_thread_init(self) -> None:
+        if not getattr(self._thread_local, "ro_init", False):
+            # RO_INIT_MULTITHREADED = 1 (ignore RPC_E_CHANGED_MODE = 0x80010106)
+            self._combase.RoInitialize(1)
+            self._thread_local.ro_init = True
 
     def _setup_prototypes(self) -> None:
         self._combase.RoInitialize.argtypes = [c_uint32]
@@ -120,8 +134,7 @@ class WindowsAppRouter:
             self._combase.WindowsDeleteString(hs)
 
     def _init_factory(self) -> None:
-        # RO_INIT_MULTITHREADED = 1 (ignore RPC_E_CHANGED_MODE = 0x80010106)
-        self._combase.RoInitialize(1)
+        self._ensure_thread_init()
         self._set_fn: Any = None
         self._get_fn: Any = None
         self._rel_fn: Any = None
@@ -174,6 +187,7 @@ class WindowsAppRouter:
         if not self.available or not self._set_fn or pid <= 0:
             return False
 
+        self._ensure_thread_init()
         hs_dev = c_void_p(None)
         if endpoint_id:
             full_path = f"{DEVICE_PREFIX}{endpoint_id}{RENDER_SUFFIX}"
@@ -182,6 +196,11 @@ class WindowsAppRouter:
         try:
             hr_console = self._set_fn(self._factory, pid, E_RENDER, E_CONSOLE, hs_dev)
             hr_multi = self._set_fn(self._factory, pid, E_RENDER, E_MULTIMEDIA, hs_dev)
+            if not endpoint_id:
+                try:
+                    self._set_fn(self._factory, pid, E_RENDER, E_COMMUNICATIONS, hs_dev)
+                except Exception:
+                    pass
             return hr_console >= 0 and hr_multi >= 0
         finally:
             self._delete_hstring(hs_dev)
@@ -191,6 +210,7 @@ class WindowsAppRouter:
         if not self.available or not self._get_fn or pid <= 0:
             return None
 
+        self._ensure_thread_init()
         hs_out = c_void_p(None)
         hr = self._get_fn(self._factory, pid, E_RENDER, E_MULTIMEDIA, byref(hs_out))
         if hr < 0 or not hs_out.value:
@@ -221,6 +241,65 @@ class WindowsAppRouter:
             self.close()
         except Exception:
             pass
+
+
+def clear_persisted_endpoints_for_devices(
+    endpoint_ids: set[str],
+    reg_subkey: str = r"Software\Microsoft\Multimedia\Audio\DefaultEndpoint",
+) -> int:
+    """Remove persisted per-app render endpoint overrides pointing at any of ``endpoint_ids``."""
+    if sys.platform != "win32" or winreg is None:
+        return 0
+    targets = {e.strip().lower() for e in endpoint_ids if e and e.strip()}
+    if not targets:
+        return 0
+
+    render_suffix_low = RENDER_SUFFIX.lower()
+    cleared = 0
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, reg_subkey, 0, winreg.KEY_READ) as root:
+            subkey_names: list[str] = []
+            idx = 0
+            while True:
+                try:
+                    subkey_names.append(winreg.EnumKey(root, idx))
+                    idx += 1
+                except OSError:
+                    break
+    except OSError:
+        return 0
+
+    for sub_name in subkey_names:
+        sub_path = f"{reg_subkey}\\{sub_name}"
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER, sub_path, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE
+            ) as sub:
+                values: list[tuple[str, Any, int]] = []
+                vidx = 0
+                while True:
+                    try:
+                        values.append(winreg.EnumValue(sub, vidx))
+                        vidx += 1
+                    except OSError:
+                        break
+                for name, val, _vtype in values:
+                    if name not in ("000_000", "001_000", "002_000") or not isinstance(val, str):
+                        continue
+                    vlow = val.lower()
+                    if render_suffix_low in vlow and any(t in vlow for t in targets):
+                        try:
+                            winreg.DeleteValue(sub, name)
+                            cleared += 1
+                        except OSError:
+                            continue
+                        try:
+                            winreg.DeleteValue(sub, f"{name}_p")
+                        except (FileNotFoundError, OSError):
+                            pass
+        except OSError:
+            continue
+    return cleared
 
 
 def list_running_processes_by_name(name_substrings: list[str]) -> list[tuple[int, str]]:

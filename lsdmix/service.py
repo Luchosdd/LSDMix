@@ -11,7 +11,7 @@ import time
 from typing import Any, Callable
 
 from lsdmix import __version__
-from lsdmix.app_router import WindowsAppRouter
+from lsdmix.app_router import WindowsAppRouter, clear_persisted_endpoints_for_devices
 from lsdmix.autostart import is_autostart_enabled, set_autostart
 from lsdmix.config import CHANNELS, OUTPUT_CHANNELS, ConfigStore
 from lsdmix.diagnostics import build_diagnostic_report
@@ -535,12 +535,68 @@ class LSDMixService:
             self._last_fallback_vol_map = dict(fallback_vol_map)
             self._last_fallback_pids = dict(fallback_pids)
 
+    def _virtual_bus_ids_locked(self) -> set[str]:
+        master_low = str(self.store.state["devices"].get("master_output_device", "") or "").strip().lower()
+        ids = {
+            str(v).strip().lower()
+            for v in self.store.state["devices"].get("bus_devices", {}).values()
+            if v and str(v).strip()
+        }
+        if master_low:
+            ids.discard(master_low)
+        return ids
+
+    def _restore_all_routed_apps_locked(self) -> None:
+        vbus_ids = self._virtual_bus_ids_locked()
+        if self._engine is not None and self._engine_running:
+            try:
+                live_sessions = self._engine.request_sessions(timeout=0.6)
+            except Exception:
+                live_sessions = list(self._sessions_cache)
+        else:
+            live_sessions = list(self._sessions_cache)
+
+        restored_pids: set[int] = set()
+        for pid, prev_ep in list(self._routed_originals.items()):
+            if not _is_pid_alive(pid):
+                continue
+            target = None if (prev_ep and prev_ep.lower() in vbus_ids) else prev_ep
+            try:
+                self._router.set_process_render_endpoint(pid, target)
+            except Exception:
+                pass
+            restored_pids.add(pid)
+        self._routed_originals.clear()
+
+        if vbus_ids and self._router.available:
+            for sess in live_sessions:
+                for pid in sess.get("pids", []):
+                    if pid in restored_pids or not _is_pid_alive(pid):
+                        continue
+                    try:
+                        cur_ep = self._router.get_process_render_endpoint(pid)
+                    except Exception:
+                        continue
+                    if cur_ep and cur_ep.lower() in vbus_ids:
+                        try:
+                            self._router.set_process_render_endpoint(pid, None)
+                        except Exception:
+                            pass
+                        restored_pids.add(pid)
+
+        if vbus_ids:
+            try:
+                clear_persisted_endpoints_for_devices(vbus_ids)
+            except Exception:
+                pass
+
     def _sync_app_routing_locked(self, sessions: list[dict[str, Any]]) -> None:
         if not self.store.state["settings"].get("auto_route_apps", True):
             return
         rules: dict[str, str] = self.store.state.get("app_rules", {})
         bus_devs: dict[str, str] = self.store.state["devices"].get("bus_devices", {})
         master_dev: str = self.store.state["devices"].get("master_output_device", "")
+        vbus_ids = self._virtual_bus_ids_locked()
 
         for sess in sessions:
             exe_key = sess["exe_key"]
@@ -558,8 +614,12 @@ class LSDMixService:
                     cur_ep = self._router.get_process_render_endpoint(pid)
                     if cur_ep != desired_endpoint:
                         if pid not in self._routed_originals:
-                            self._routed_originals[pid] = cur_ep
+                            orig = None if (cur_ep and cur_ep.lower() in vbus_ids) else cur_ep
+                            self._routed_originals[pid] = orig
                         self._router.set_process_render_endpoint(pid, desired_endpoint)
+                    elif desired_endpoint.lower() in vbus_ids and pid not in self._routed_originals:
+                        # App arrived already persisted on an LSDMix virtual cable; ensure exit resets it
+                        self._routed_originals[pid] = None
 
         self._apply_direct_bus_volumes_locked(sessions)
 
@@ -693,11 +753,14 @@ class LSDMixService:
             rules = self.store.state.setdefault("app_rules", {})
             if channel is None:
                 rules.pop(exe_key, None)
-                # Restore running PIDs of this app back to Windows default
+                # Restore running PIDs of this app back to Windows default (never back to a virtual bus)
+                vbus_ids = self._virtual_bus_ids_locked()
                 for sess in self._sessions_cache:
                     if sess["exe_key"] == exe_key:
                         for pid in sess["pids"]:
                             prev = self._routed_originals.pop(pid, None)
+                            if prev and prev.lower() in vbus_ids:
+                                prev = None
                             self._router.set_process_render_endpoint(pid, prev)
             else:
                 rules[exe_key] = channel
@@ -976,14 +1039,7 @@ class LSDMixService:
         self.store.flush()
         with self._lock:
             if self.store.state["settings"].get("restore_routes_on_exit", True):
-                for pid, prev_ep in list(self._routed_originals.items()):
-                    if not _is_pid_alive(pid):
-                        continue
-                    try:
-                        self._router.set_process_render_endpoint(pid, prev_ep)
-                    except Exception:
-                        pass
-                self._routed_originals.clear()
+                self._restore_all_routed_apps_locked()
             if self._engine is not None:
                 self._engine.stop()
                 self._engine = None
