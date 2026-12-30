@@ -19,9 +19,11 @@ from lsdmix.hotkeys import GlobalHotkeyManager, play_mic_beep
 from lsdmix.engine_client import (
     DEFAULT_ENGINE_BIN,
     LSDMixEngineClient,
+    get_endpoint_master_volume,
     list_audio_devices,
     preset_to_engine_eq,
     probe_engine_capabilities,
+    set_endpoint_master_volume,
 )
 from lsdmix.sessions import list_audio_sessions
 from lsdmix.updates import CHANGELOG, check_for_updates
@@ -284,6 +286,7 @@ class LSDMixService:
 
             cfg = self._build_engine_config()
             if not cfg["master_output_device"] or (not cfg["buses"] and not cfg["mic"]):
+                self._sync_master_from_windows_locked()
                 return
 
             client = LSDMixEngineClient(
@@ -297,9 +300,32 @@ class LSDMixService:
                 self._engine_running = True
                 if self._telemetry_consumers:
                     client.set_telemetry_rate(80)
+                self._sync_master_from_windows_locked()
             except Exception as exc:
                 self._last_error = str(exc)
                 self._engine_running = False
+                self._sync_master_from_windows_locked()
+
+    def _sync_master_from_windows_locked(self) -> None:
+        res: tuple[float, bool] | None = None
+        if self._engine is not None and self._engine_running:
+            try:
+                res = self._engine.request_master_volume(timeout=0.5)
+            except Exception:
+                res = None
+        if res is None:
+            master_dev = str(self.store.state.get("devices", {}).get("master_output_device", "") or "")
+            if master_dev:
+                res = get_endpoint_master_volume(master_dev, DEFAULT_ENGINE_BIN)
+        if res is not None:
+            vol, muted = res
+            self.store.state["mixer"]["master_volume"] = round(max(0.0, min(1.0, float(vol))), 3)
+            self.store.state["mixer"]["master_muted"] = bool(muted)
+
+    def sync_master_volume(self) -> None:
+        """Public helper to pull the live Windows master volume into RAM."""
+        with self._lock:
+            self._sync_master_from_windows_locked()
 
     def _emit_event(self, payload: dict[str, Any]) -> None:
         listeners = list(self._telemetry_listeners)
@@ -310,6 +336,14 @@ class LSDMixService:
                 pass
 
     def _on_engine_telemetry(self, tel: dict[str, Any]) -> None:
+        if "master_volume" in tel:
+            try:
+                mx = self.store.state.get("mixer")
+                if isinstance(mx, dict):
+                    mx["master_volume"] = round(max(0.0, min(1.0, float(tel["master_volume"]))), 3)
+                    mx["master_muted"] = bool(tel.get("master_muted", mx.get("master_muted", False)))
+            except Exception:
+                pass
         if not self._telemetry_listeners:
             return
         self._emit_event({"type": "telemetry", "data": tel})
@@ -380,7 +414,7 @@ class LSDMixService:
                 pass
 
     def _schedule_direct_bus_volumes(self, channel: str | None = None) -> None:
-        if channel == "mic":
+        if channel in ("mic", "master"):
             return
         if channel in OUTPUT_CHANNELS:
             if self.store.state["devices"].get("bus_devices", {}).get(channel):
@@ -501,7 +535,6 @@ class LSDMixService:
         bus_devs: dict[str, str] = self.store.state["devices"].get("bus_devices", {})
         mixer = self.store.state["mixer"]
         game_cmix, chat_cmix = _chatmix_multipliers(mixer.get("chatmix_balance", 0.0))
-        master_vol = 0.0 if mixer.get("master_muted") else float(mixer.get("master_volume", 1.0))
 
         fallback_vol_map: dict[str, tuple[float, bool]] = {}
         fallback_pids: dict[str, tuple[int, ...]] = {}
@@ -516,7 +549,8 @@ class LSDMixService:
                 continue
             ch_cfg = mixer["channels"][bus_id]
             cmix = game_cmix if bus_id == "game" else (chat_cmix if bus_id == "chat" else 1.0)
-            eff_vol = round(min(1.0, max(0.0, float(ch_cfg["volume"]) * cmix * master_vol)), 3)
+            # Windows IAudioEndpointVolume handles Master attenuation natively (no double scaling)
+            eff_vol = round(min(1.0, max(0.0, float(ch_cfg["volume"]) * cmix)), 3)
             fallback_vol_map[exe_key] = (eff_vol, bool(ch_cfg["muted"]))
             fallback_pids[exe_key] = tuple(sorted(int(p) for p in sess.get("pids", [])))
 
@@ -634,14 +668,13 @@ class LSDMixService:
                 self.store.state["mixer"]["master_volume"] = v
                 if muted is not None:
                     self.store.state["mixer"]["master_muted"] = bool(muted)
-                if self._engine:
-                    self._engine.send_command(
-                        {
-                            "cmd": "set_master_volume",
-                            "volume": v,
-                            "muted": bool(self.store.state["mixer"]["master_muted"]),
-                        }
-                    )
+                want_mute = bool(self.store.state["mixer"]["master_muted"]) if muted is not None else None
+                if self._engine and self._engine_running:
+                    self._engine.set_master_volume(v, want_mute)
+                else:
+                    master_dev = str(self.store.state.get("devices", {}).get("master_output_device", "") or "")
+                    if master_dev:
+                        set_endpoint_master_volume(master_dev, v, want_mute, DEFAULT_ENGINE_BIN)
             elif channel in CHANNELS:
                 ch_cfg = self.store.state["mixer"]["channels"][channel]
                 ch_cfg["volume"] = v
@@ -975,6 +1008,9 @@ class LSDMixService:
                 for ch in ("master", "game", "chat", "media", "aux", "mic"):
                     if not action.startswith(f"{ch}_"):
                         continue
+                    if ch == "master":
+                        with self._lock:
+                            self._sync_master_from_windows_locked()
                     mx = self.store.state["mixer"]
                     cur_v = float(mx["master_volume"] if ch == "master" else mx["channels"][ch]["volume"])
                     cur_m = bool(mx["master_muted"] if ch == "master" else mx["channels"][ch]["muted"])

@@ -18,6 +18,25 @@ GITHUB_ISSUES_URL = f"https://github.com/{GITHUB_REPO}/issues"
 
 CHANGELOG: list[dict[str, Any]] = [
     {
+        "version": "1.1.2",
+        "title": "Maestro sincronizado con Windows",
+        "date": "2026-12",
+        "items": [
+            {
+                "type": "fix",
+                "text": "El fader Maestro ahora controla directamente el volumen real de tu salida física en Windows (IAudioEndpointVolume): baja al instante todas las apps — incluidas las sin asignar como navegadores o juegos que dejaste en Maestro — sin doble atenuación en los buses.",
+            },
+            {
+                "type": "improvement",
+                "text": "Sincronización bidireccional con Windows: si movés el volumen desde la ruedita del teclado/auricular o la barra de tareas, el slider Maestro de LSDMix y el flyout se actualizan en vivo.",
+            },
+            {
+                "type": "fix",
+                "text": "Vúmetro de Maestro post-fader: la barra vertical ahora refleja el volumen real de salida y se apaga al mutear o bajar Maestro a 0%.",
+            },
+        ],
+    },
+    {
         "version": "1.1.1",
         "title": "Optimización y estabilidad portable",
         "date": "2026-12",

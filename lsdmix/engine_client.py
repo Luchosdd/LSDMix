@@ -57,6 +57,64 @@ def list_audio_devices(engine_bin: Path = DEFAULT_ENGINE_BIN) -> list[dict[str, 
     return json.loads(out)
 
 
+def get_endpoint_master_volume(
+    device_id: str,
+    engine_bin: Path = DEFAULT_ENGINE_BIN,
+) -> tuple[float, bool] | None:
+    """Read Windows master endpoint volume (scalar 0..1, muted) via standalone CLI fallback."""
+    if not engine_bin.exists():
+        return None
+    try:
+        out = subprocess.check_output(
+            [str(engine_bin), "--get-master-volume", device_id or "default"],
+            text=True,
+            encoding="utf-8",
+            creationflags=_NO_WINDOW,
+            timeout=2.0,
+        )
+        data = json.loads(out)
+        return (
+            max(0.0, min(1.0, float(data.get("volume", 1.0)))),
+            bool(data.get("muted", False)),
+        )
+    except Exception:
+        return None
+
+
+def set_endpoint_master_volume(
+    device_id: str,
+    volume: float,
+    muted: bool | None = None,
+    engine_bin: Path = DEFAULT_ENGINE_BIN,
+) -> tuple[float, bool] | None:
+    """Write Windows master endpoint volume via standalone CLI fallback when daemon is stopped."""
+    if not engine_bin.exists():
+        return None
+    cmd = [
+        str(engine_bin),
+        "--set-master-volume",
+        device_id or "default",
+        f"{max(0.0, min(1.0, float(volume))):.4f}",
+    ]
+    if muted is not None:
+        cmd.append("true" if muted else "false")
+    try:
+        out = subprocess.check_output(
+            cmd,
+            text=True,
+            encoding="utf-8",
+            creationflags=_NO_WINDOW,
+            timeout=2.0,
+        )
+        data = json.loads(out)
+        return (
+            max(0.0, min(1.0, float(data.get("volume", volume)))),
+            bool(data.get("muted", bool(muted))),
+        )
+    except Exception:
+        return None
+
+
 def _resolve_model_file(filename: str) -> Path | None:
     """Locate a bundled ONNX model file in <app_root>/models (or LSDMIX_MODELS_DIR)."""
     candidates: list[Path] = []
@@ -157,6 +215,8 @@ class LSDMixEngineClient:
         self._sessions_result: list[dict[str, Any]] = []
         self._devices_event = threading.Event()
         self._devices_result: list[dict[str, Any]] = []
+        self._master_vol_event = threading.Event()
+        self._master_vol_result: tuple[float, bool] | None = None
         self._cmd_lock = threading.Lock()
         self.last_error: str | None = None
         self.latest_telemetry: dict[str, Any] = {}
@@ -239,6 +299,12 @@ class LSDMixEngineClient:
                 data = msg.get("data", [])
                 self._devices_result = data if isinstance(data, list) else []
                 self._devices_event.set()
+            elif ev == "master_volume":
+                self._master_vol_result = (
+                    max(0.0, min(1.0, float(msg.get("volume", 1.0)))),
+                    bool(msg.get("muted", False)),
+                )
+                self._master_vol_event.set()
 
     def send_command(self, payload: dict[str, Any]) -> None:
         with self._cmd_lock:
@@ -263,6 +329,24 @@ class LSDMixEngineClient:
         if self._devices_event.wait(timeout=timeout):
             return list(self._devices_result)
         return None
+
+    def request_master_volume(self, timeout: float = 0.8) -> tuple[float, bool] | None:
+        if not self._proc or self._proc.poll() is not None:
+            return None
+        self._master_vol_event.clear()
+        self.send_command({"cmd": "get_master_volume"})
+        if self._master_vol_event.wait(timeout=timeout):
+            return self._master_vol_result
+        return None
+
+    def set_master_volume(self, volume: float, muted: bool | None = None) -> None:
+        payload: dict[str, Any] = {
+            "cmd": "set_master_volume",
+            "volume": max(0.0, min(1.0, float(volume))),
+        }
+        if muted is not None:
+            payload["muted"] = bool(muted)
+        self.send_command(payload)
 
     def set_session_volumes(self, exe_volumes: dict[str, tuple[float, bool]]) -> None:
         if not exe_volumes:

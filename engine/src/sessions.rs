@@ -9,9 +9,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
-    eRender, AudioSessionStateActive, AudioSessionStateExpired, IAudioSessionControl2,
-    IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
+    eConsole, eRender, AudioSessionStateActive, AudioSessionStateExpired, IAudioSessionControl2,
+    IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
     DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::System::Com::{
@@ -20,7 +21,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
-use windows_core::{Interface, PWSTR};
+use windows_core::{Interface, HSTRING, PWSTR};
 
 const EXCLUDED_EXES: &[&str] = &[
     "lsdmix-engine.exe",
@@ -238,6 +239,102 @@ pub fn list_audio_sessions() -> Result<Vec<AudioSessionItem>, String> {
     }
 }
 
+fn resolve_render_mmdevice(
+    enumerator: &IMMDeviceEnumerator,
+    query: &str,
+) -> Result<IMMDevice, String> {
+    let q = query.trim();
+    unsafe {
+        if q.is_empty() || q.eq_ignore_ascii_case("default") {
+            return enumerator
+                .GetDefaultAudioEndpoint(eRender, eConsole)
+                .map_err(|e| format!("GetDefaultAudioEndpoint failed: {e}"));
+        }
+        let hs = HSTRING::from(q);
+        if let Ok(dev) = enumerator.GetDevice(&hs) {
+            return Ok(dev);
+        }
+        let coll = enumerator
+            .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
+            .map_err(|e| format!("EnumAudioEndpoints failed: {e}"))?;
+        let count = coll.GetCount().unwrap_or(0);
+        for idx in 0..count {
+            let Ok(dev) = coll.Item(idx) else {
+                continue;
+            };
+            let id = dev
+                .GetId()
+                .ok()
+                .and_then(|pw| {
+                    let s = pw.to_string().ok();
+                    windows::Win32::System::Com::CoTaskMemFree(Some(pw.0 as *const _));
+                    s
+                })
+                .unwrap_or_default();
+            if id.eq_ignore_ascii_case(q) {
+                return Ok(dev);
+            }
+        }
+    }
+    Err(format!("Render device not found for endpoint volume: {q}"))
+}
+
+pub fn get_endpoint_volume(device_query: &str) -> Result<(f32, bool), String> {
+    ensure_com_mta_once();
+    unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                .map_err(|e| format!("MMDeviceEnumerator failed: {e}"))?;
+        let dev = resolve_render_mmdevice(&enumerator, device_query)?;
+        let ep_vol: IAudioEndpointVolume = dev
+            .Activate(CLSCTX_ALL, None)
+            .map_err(|e| format!("Activate IAudioEndpointVolume failed: {e}"))?;
+        let scalar = ep_vol
+            .GetMasterVolumeLevelScalar()
+            .map_err(|e| format!("GetMasterVolumeLevelScalar failed: {e}"))?
+            .clamp(0.0, 1.0);
+        let muted = ep_vol
+            .GetMute()
+            .map_err(|e| format!("GetMute failed: {e}"))?
+            .as_bool();
+        Ok((scalar, muted))
+    }
+}
+
+pub fn set_endpoint_volume(
+    device_query: &str,
+    volume: f32,
+    muted: Option<bool>,
+) -> Result<(f32, bool), String> {
+    ensure_com_mta_once();
+    unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                .map_err(|e| format!("MMDeviceEnumerator failed: {e}"))?;
+        let dev = resolve_render_mmdevice(&enumerator, device_query)?;
+        let ep_vol: IAudioEndpointVolume = dev
+            .Activate(CLSCTX_ALL, None)
+            .map_err(|e| format!("Activate IAudioEndpointVolume failed: {e}"))?;
+        ep_vol
+            .SetMasterVolumeLevelScalar(volume.clamp(0.0, 1.0), std::ptr::null())
+            .map_err(|e| format!("SetMasterVolumeLevelScalar failed: {e}"))?;
+        if let Some(m) = muted {
+            ep_vol
+                .SetMute(m, std::ptr::null())
+                .map_err(|e| format!("SetMute failed: {e}"))?;
+        }
+        let actual_v = ep_vol
+            .GetMasterVolumeLevelScalar()
+            .unwrap_or(volume)
+            .clamp(0.0, 1.0);
+        let actual_m = ep_vol
+            .GetMute()
+            .map(|b| b.as_bool())
+            .unwrap_or(muted.unwrap_or(false));
+        Ok((actual_v, actual_m))
+    }
+}
+
 pub fn apply_session_volumes(volumes: &HashMap<String, (f32, bool)>) -> Result<(), String> {
     if volumes.is_empty() {
         return Ok(());
@@ -297,5 +394,16 @@ pub fn apply_session_volumes(volumes: &HashMap<String, (f32, bool)>) -> Result<(
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::get_endpoint_volume;
+
+    #[test]
+    fn endpoint_volume_read_default_succeeds() {
+        let (vol, _muted) = get_endpoint_volume("default").expect("read default endpoint volume");
+        assert!((0.0..=1.0).contains(&vol), "unexpected scalar volume: {vol}");
     }
 }

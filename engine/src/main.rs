@@ -13,7 +13,9 @@ mod sessions;
 use crate::audio::{list_audio_endpoints, EngineConfig, RunningEngine};
 use crate::dsp::biquad::EqPresetConfig;
 use crate::dsp::mic_chain::{probe_all_engines, MicDspConfig};
-use crate::sessions::{apply_session_volumes, list_audio_sessions};
+use crate::sessions::{
+    apply_session_volumes, get_endpoint_volume, list_audio_sessions, set_endpoint_volume,
+};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
@@ -42,6 +44,7 @@ enum ControlCommand {
         #[serde(default)]
         muted: Option<bool>,
     },
+    GetMasterVolume,
     SetChatmix {
         balance: f32,
     },
@@ -114,6 +117,38 @@ fn main() {
             }
             Err(e) => {
                 eprintln!("Error listing sessions: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
+    if args.len() >= 3 && args[1] == "--get-master-volume" {
+        match get_endpoint_volume(&args[2]) {
+            Ok((volume, muted)) => {
+                println!("{}", json!({"volume": volume, "muted": muted}));
+            }
+            Err(e) => {
+                eprintln!("Error reading endpoint volume: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
+    if args.len() >= 4 && args[1] == "--set-master-volume" {
+        let vol: f32 = args[3].parse().unwrap_or(1.0);
+        let muted: Option<bool> = args.get(4).and_then(|s| match s.to_lowercase().as_str() {
+            "true" | "1" => Some(true),
+            "false" | "0" => Some(false),
+            _ => None,
+        });
+        match set_endpoint_volume(&args[2], vol, muted) {
+            Ok((v, m)) => {
+                println!("{}", json!({"volume": v, "muted": m}));
+            }
+            Err(e) => {
+                eprintln!("Error setting endpoint volume: {e}");
                 std::process::exit(1);
             }
         }
@@ -209,8 +244,12 @@ fn main() {
                         }
                     }
                     ControlCommand::SetMasterVolume { volume, muted } => {
-                        engine.set_master_volume(volume, muted);
-                        emit_json(json!({"event": "ack", "cmd": "set_master_volume", "volume": volume}));
+                        let (v, m) = engine.set_master_volume(volume, muted);
+                        emit_json(json!({"event": "ack", "cmd": "set_master_volume", "volume": v, "muted": m}));
+                    }
+                    ControlCommand::GetMasterVolume => {
+                        let (v, m) = engine.get_master_volume();
+                        emit_json(json!({"event": "master_volume", "volume": v, "muted": m}));
                     }
                     ControlCommand::SetChatmix { balance } => {
                         engine.set_chatmix(balance);

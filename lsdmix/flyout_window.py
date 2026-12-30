@@ -810,6 +810,11 @@ class QuickVolumeFlyout:
 
         def _show_now() -> None:
             _position_window()
+            if hasattr(self.service, "sync_master_volume"):
+                try:
+                    self.service.sync_master_volume()
+                except Exception:
+                    pass
             _sync_from_service()
             root.deiconify()
             root.lift()
@@ -902,7 +907,31 @@ class QuickVolumeFlyout:
                     if abs(ratio - last_vu[cid]) > 0.015:
                         last_vu[cid] = ratio
                         _draw_channel_slider(cid, ratio)
-                m_ratio = _db_to_ratio(max_db)
+                m_db = tel.get("master_rms_db")
+                if m_db is None:
+                    m_scale = 0.0 if mute_values["master"] else (vol_values["master"] / 100.0)
+                    m_ratio = _db_to_ratio(max_db) * m_scale
+                else:
+                    m_ratio = _db_to_ratio(float(m_db))
+                if (
+                    "master_volume" in tel
+                    and dragging[0] != "master"
+                    and (time.monotonic() - last_push_ts.get("master", 0.0) > 0.30)
+                ):
+                    win_pct = round(max(0.0, min(1.0, float(tel["master_volume"]))) * 100)
+                    win_mute = bool(tel.get("master_muted", False))
+                    if win_pct != vol_values["master"] or win_mute != mute_values["master"]:
+                        vol_values["master"] = win_pct
+                        mute_values["master"] = win_mute
+                        t_cur = th[0]
+                        row_widgets["master"]["pct"].configure(text=f"{win_pct}%")
+                        row_widgets["master"]["mute"].configure(
+                            image=icons["vol_mute"] if win_mute else icons["vol_on"],
+                            bg=t_cur["mute_bg"] if win_mute else t_cur["btn_bg"],
+                            highlightbackground="#ef4444" if win_mute else t_cur["border"],
+                        )
+                        last_vu["master"] = m_ratio
+                        _draw_channel_slider("master", m_ratio)
                 if abs(m_ratio - last_vu["master"]) > 0.015:
                     last_vu["master"] = m_ratio
                     _draw_channel_slider("master", m_ratio)

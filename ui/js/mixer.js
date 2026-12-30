@@ -50,7 +50,7 @@ export function ensureMixerBuilt(onSwitchTab) {
     const presetRow = document.createElement("div");
     presetRow.className = "strip-preset-row";
     if (meta.isMaster) {
-      presetRow.innerHTML = `<div style="font-size:11px;color:var(--muted);padding:4px 2px;">Salida física principal</div>`;
+      presetRow.innerHTML = `<div style="font-size:11px;color:var(--muted);padding:4px 2px;" title="Controla el volumen real de tu salida física en Windows (incluye apps sin asignar)">Salida física principal</div>`;
     } else {
       const sel = document.createElement("select");
       sel.className = "strip-preset-select";
@@ -104,6 +104,7 @@ export function ensureMixerBuilt(onSwitchTab) {
       const rect = faderWrap.getBoundingClientRect();
       const ratio = 1 - Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
       const pct = Math.round(ratio * 100);
+      if (meta.isMaster) state.lastMasterEditTs = Date.now();
       setFaderVisual(meta.id, pct);
       pushVol(pct / 100);
     }
@@ -125,6 +126,7 @@ export function ensureMixerBuilt(onSwitchTab) {
       }
     });
     faderWrap.addEventListener("dblclick", () => {
+      if (meta.isMaster) state.lastMasterEditTs = Date.now();
       setFaderVisual(meta.id, 100);
       pushVol(1.0);
     });
@@ -133,12 +135,14 @@ export function ensureMixerBuilt(onSwitchTab) {
       const curTxt = document.getElementById(`vol-pct-${meta.id}`)?.textContent || "100%";
       const cur = parseInt(curTxt, 10) || 0;
       const next = Math.max(0, Math.min(100, cur + (ev.deltaY < 0 ? 4 : -4)));
+      if (meta.isMaster) state.lastMasterEditTs = Date.now();
       setFaderVisual(meta.id, next);
       pushVol(next / 100);
     }, { passive: false });
 
     muteBtn.addEventListener("click", async () => {
       if (!state.snapshot) return;
+      if (meta.isMaster) state.lastMasterEditTs = Date.now();
       const mx = state.snapshot.mixer;
       const curVol = meta.isMaster ? mx.master_volume : mx.channels[meta.id].volume;
       const curMute = meta.isMaster ? mx.master_muted : mx.channels[meta.id].muted;

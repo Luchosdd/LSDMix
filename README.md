@@ -76,7 +76,7 @@ El motor trabaja sobre **WASAPI en modo compartido** y adapta automáticamente c
 
 No necesitás instalar Python ni Rust.
 
-1. Descargá **`LSDMix_v1.1.1_Portable.zip`** (~48 MB) desde la sección **[Releases](../../releases)**.
+1. Descargá **`LSDMix_v1.1.2_Portable.zip`** (~48 MB) desde la sección **[Releases](../../releases)**.
 2. Descomprimí la carpeta en una ubicación fija (por ejemplo `C:\Apps\LSDMix`).
 3. Ejecutá **`LSDMix.exe`** *(incluye `LSDMix.exe.config` y desbloqueo automático de `Zone.Identifier` para funcionar directo aunque descomprimas con el Explorador de Windows).*
 4. Seguí el **asistente de 4 pasos** que se abre automáticamente:
@@ -165,9 +165,9 @@ python -m venv .venv
 
 ### Generar paquete portable para GitHub Releases
 ```powershell
-.\build_release.ps1 -Version "1.1.1"
+.\build_release.ps1 -Version "1.1.2"
 ```
-Genera `dist\LSDMix_v1.1.1_Portable.zip` (~48 MB) listo para subir a **GitHub Releases**.
+Genera `dist\LSDMix_v1.1.2_Portable.zip` (~48 MB) listo para subir a **GitHub Releases**.
 
 ---
 

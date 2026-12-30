@@ -12,6 +12,7 @@ export const state = {
   selectedBandIdx: 0,
   draggingNodeIdx: -1,
   draggingFaderId: null,
+  lastMasterEditTs: 0,
   isDraggingRange: false,
   isDraggingChip: false,
   mixerBuilt: false,

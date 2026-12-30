@@ -7,6 +7,7 @@
 use crate::dsp::biquad::{EqPresetConfig, EqProcessor, LookaheadLimiter};
 use crate::dsp::drift_queue::DriftQueue;
 use crate::dsp::mic_chain::{MicChain, MicDspConfig, MicTelemetry, DF_SAMPLE_RATE};
+use crate::sessions::{get_endpoint_volume, set_endpoint_volume};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -344,6 +345,9 @@ pub struct BusTelemetrySnapshot {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct EngineTelemetry {
+    pub master_rms_db: f32,
+    pub master_volume: f32,
+    pub master_muted: bool,
     pub mic: Option<MicTelemetry>,
     pub mic_ai_loaded: bool,
     pub mic_test: MicTestTelemetry,
@@ -352,8 +356,10 @@ pub struct EngineTelemetry {
 
 pub struct RunningEngine {
     stop: Arc<AtomicBool>,
+    master_device_query: String,
     master_vol_bits: Arc<AtomicU32>,
     master_muted: Arc<AtomicBool>,
+    master_rms_db_bits: Arc<AtomicU32>,
     chatmix_bits: Arc<AtomicU32>,
     buses: HashMap<String, Arc<SharedBusBridge>>,
     mic_ctrl: Option<Arc<SharedMicControl>>,
@@ -364,8 +370,11 @@ impl RunningEngine {
     pub fn start(cfg: EngineConfig) -> Result<Self, String> {
         let _ = initialize_mta();
         let stop = Arc::new(AtomicBool::new(false));
-        let master_vol_bits = Arc::new(AtomicU32::new(cfg.master_volume.to_bits()));
-        let master_muted = Arc::new(AtomicBool::new(cfg.master_muted));
+        let (init_mvol, init_mmute) = get_endpoint_volume(&cfg.master_output_device)
+            .unwrap_or((cfg.master_volume.clamp(0.0, 1.0), cfg.master_muted));
+        let master_vol_bits = Arc::new(AtomicU32::new(init_mvol.to_bits()));
+        let master_muted = Arc::new(AtomicBool::new(init_mmute));
+        let master_rms_db_bits = Arc::new(AtomicU32::new((-96.0_f32).to_bits()));
         let chatmix_bits = Arc::new(AtomicU32::new(
             cfg.chatmix_balance.clamp(-1.0, 1.0).to_bits(),
         ));
@@ -450,6 +459,7 @@ impl RunningEngine {
             let mic_c = mic_ctrl.clone();
             let mvol_c = Arc::clone(&master_vol_bits);
             let mmute_c = Arc::clone(&master_muted);
+            let mrms_c = Arc::clone(&master_rms_db_bits);
             let cmix_c = Arc::clone(&chatmix_bits);
 
             threads.push(thread::spawn(move || {
@@ -459,6 +469,7 @@ impl RunningEngine {
                     mic_c,
                     mvol_c,
                     mmute_c,
+                    mrms_c,
                     cmix_c,
                     stop_c,
                     start_epoch,
@@ -468,8 +479,10 @@ impl RunningEngine {
 
         Ok(Self {
             stop,
+            master_device_query: cfg.master_output_device,
             master_vol_bits,
             master_muted,
+            master_rms_db_bits,
             chatmix_bits,
             buses: buses_map,
             mic_ctrl,
@@ -505,12 +518,35 @@ impl RunningEngine {
         Ok(())
     }
 
-    pub fn set_master_volume(&self, volume: f32, muted: Option<bool>) {
+    pub fn set_master_volume(&self, volume: f32, muted: Option<bool>) -> (f32, bool) {
+        let clamped = volume.clamp(0.0, 1.0);
+        if let Ok((actual_v, actual_m)) =
+            set_endpoint_volume(&self.master_device_query, clamped, muted)
+        {
+            self.master_vol_bits
+                .store(actual_v.to_bits(), Ordering::Relaxed);
+            self.master_muted.store(actual_m, Ordering::Relaxed);
+            return (actual_v, actual_m);
+        }
         self.master_vol_bits
-            .store(volume.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed);
+            .store(clamped.to_bits(), Ordering::Relaxed);
         if let Some(m) = muted {
             self.master_muted.store(m, Ordering::Relaxed);
         }
+        (clamped, self.master_muted.load(Ordering::Relaxed))
+    }
+
+    pub fn get_master_volume(&self) -> (f32, bool) {
+        if let Ok((actual_v, actual_m)) = get_endpoint_volume(&self.master_device_query) {
+            self.master_vol_bits
+                .store(actual_v.to_bits(), Ordering::Relaxed);
+            self.master_muted.store(actual_m, Ordering::Relaxed);
+            return (actual_v, actual_m);
+        }
+        (
+            f32::from_bits(self.master_vol_bits.load(Ordering::Relaxed)),
+            self.master_muted.load(Ordering::Relaxed),
+        )
     }
 
     pub fn set_chatmix(&self, balance: f32) {
@@ -628,7 +664,16 @@ impl RunningEngine {
         } else {
             (None, false, MicTestTelemetry::default())
         };
+        let (master_volume, master_muted) = self.get_master_volume();
+        let master_rms_db = if master_muted || master_volume <= 1e-4 {
+            -96.0
+        } else {
+            f32::from_bits(self.master_rms_db_bits.load(Ordering::Relaxed))
+        };
         EngineTelemetry {
+            master_rms_db,
+            master_volume,
+            master_muted,
             mic,
             mic_ai_loaded,
             mic_test,
@@ -883,6 +928,7 @@ fn run_master_render_worker(
     mic_ctrl: Option<Arc<SharedMicControl>>,
     master_vol_bits: Arc<AtomicU32>,
     master_muted: Arc<AtomicBool>,
+    master_rms_db_bits: Arc<AtomicU32>,
     chatmix_bits: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
     epoch: Instant,
@@ -1003,11 +1049,6 @@ fn run_master_render_worker(
             }
             mix_buf[..need_samples].fill(0.0);
 
-            let master_vol = if master_muted.load(Ordering::Relaxed) {
-                0.0
-            } else {
-                f32::from_bits(master_vol_bits.load(Ordering::Relaxed))
-            };
             let balance = f32::from_bits(chatmix_bits.load(Ordering::Relaxed));
             let (game_cmix, chat_cmix) = chatmix_gains(balance);
 
@@ -1018,10 +1059,11 @@ fn run_master_render_worker(
                     ChatMixRole::None => 1.0,
                 };
                 let bridge = &slot.bridge;
+                // Windows IAudioEndpointVolume handles Master attenuation natively (no double scaling)
                 let target_gain = if bridge.muted.load(Ordering::Relaxed) {
                     0.0
                 } else {
-                    bridge.volume() * cmix_mul * master_vol
+                    bridge.volume() * cmix_mul
                 };
                 let from_gain = slot.prev_gain;
                 slot.prev_gain = target_gain;
@@ -1074,7 +1116,7 @@ fn run_master_render_worker(
             if let Some(ref mctrl) = mic_ctrl {
                 let st_on = mctrl.sidetone_enabled.load(Ordering::Relaxed);
                 let st_target = if st_on {
-                    f32::from_bits(mctrl.sidetone_vol_bits.load(Ordering::Relaxed)) * master_vol
+                    f32::from_bits(mctrl.sidetone_vol_bits.load(Ordering::Relaxed))
                 } else {
                     0.0
                 };
@@ -1106,7 +1148,7 @@ fn run_master_render_worker(
                 if let Ok(mut rec) = mctrl.recorder.try_lock() {
                     if rec.phase == MicTestPhase::Playing {
                         let step = (DF_SAMPLE_RATE as f64) / (master_rate as f64);
-                        let play_gain = master_vol.max(0.25);
+                        let play_gain = 1.0_f32;
                         let len = rec.samples.len();
                         for f in 0..avail_frames {
                             let idx = rec.play_pos as usize;
@@ -1129,6 +1171,23 @@ fn run_master_render_worker(
             }
 
             master_limiter.process_interleaved(&mut mix_buf[..need_samples]);
+
+            let ep_vol = if master_muted.load(Ordering::Relaxed) {
+                0.0
+            } else {
+                f32::from_bits(master_vol_bits.load(Ordering::Relaxed)).clamp(0.0, 1.0)
+            };
+            let master_db = if ep_vol <= 1e-4 {
+                -96.0
+            } else {
+                let raw_db = rms_dbfs_stereo(&mix_buf[..need_samples]);
+                if raw_db <= -95.5 {
+                    -96.0
+                } else {
+                    (raw_db + 20.0 * ep_vol.log10()).max(-96.0)
+                }
+            };
+            master_rms_db_bits.store(master_db.to_bits(), Ordering::Relaxed);
 
             if render
                 .write_to_device(f32_slice_as_le_bytes(&mix_buf[..need_samples]), None)

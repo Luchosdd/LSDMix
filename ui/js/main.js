@@ -1,10 +1,10 @@
 /* LSDMix Frontend Entrypoint — WebSocket Sync, Tab Router & Bootstrap */
 
-import { ENGINE_SHORT_LABEL } from "./constants.js";
+import { ENGINE_SHORT_LABEL, SVG_VOL_MUTE, SVG_VOL_ON } from "./constants.js";
 import { bindDevicesEvents, renderDevicesTab } from "./devices.js";
 import { bindEqEvents, openEqForChannel, updateEqBusBadge } from "./eq.js";
 import { bindMicEvents, renderMicTab, updateMicFallbackWarn, updateMicTestUI } from "./mic.js";
-import { ensureMixerBuilt, syncAppChips, syncMixerDOM } from "./mixer.js";
+import { ensureMixerBuilt, setFaderVisual, syncAppChips, syncMixerDOM } from "./mixer.js";
 import {
   applyTheme,
   applyUiMode,
@@ -126,7 +126,39 @@ function updateTelemetryUI(tel) {
     if (vu) vu.style.height = `${dbToPct(db)}%`;
   }
   const masterVu = document.getElementById("vu-master");
-  if (masterVu) masterVu.style.height = `${dbToPct(maxBusDb)}%`;
+  if (masterVu) {
+    const mDb = typeof tel.master_rms_db === "number" ? tel.master_rms_db : maxBusDb;
+    masterVu.style.height = `${dbToPct(mDb)}%`;
+  }
+
+  // Bidirectional live sync of Master fader with Windows system volume wheel / taskbar
+  if (
+    typeof tel.master_volume === "number" &&
+    state.snapshot?.mixer &&
+    state.draggingFaderId !== "master" &&
+    Date.now() - (state.lastMasterEditTs || 0) > 300
+  ) {
+    const winVol = Math.max(0, Math.min(1, tel.master_volume));
+    const winMute = Boolean(tel.master_muted);
+    const prevPct = Math.round(Number(state.snapshot.mixer.master_volume ?? 1) * 100);
+    const nextPct = Math.round(winVol * 100);
+    const prevMute = Boolean(state.snapshot.mixer.master_muted);
+    state.snapshot.mixer.master_volume = winVol;
+    state.snapshot.mixer.master_muted = winMute;
+    if (state.activeTab === "mixer" && state.mixerBuilt) {
+      if (nextPct !== prevPct) {
+        setFaderVisual("master", nextPct);
+      }
+      if (winMute !== prevMute) {
+        const muteBtn = document.getElementById("mute-btn-master");
+        if (muteBtn) {
+          muteBtn.classList.toggle("muted", winMute);
+          muteBtn.innerHTML = winMute ? SVG_VOL_MUTE : SVG_VOL_ON;
+          muteBtn.dataset.icon = winMute ? "muted" : "on";
+        }
+      }
+    }
+  }
 
   const mic = tel.mic;
   if (mic) {

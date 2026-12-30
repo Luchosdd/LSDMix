@@ -721,6 +721,69 @@ class Phase4UpdatesAndDiagnosticsTests(unittest.TestCase):
                 watcher.stop()
             self.assertIsNone(watcher._thread)
 
+    def test_v112_master_windows_sync_and_no_double_attenuation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = ConfigStore(state_path=Path(tmpdir) / "state.json")
+            svc = LSDMixService(store=store)
+            svc.store.state["settings"]["auto_route_apps"] = True
+            svc.store.state["devices"]["master_output_device"] = "master-dev-id"
+            svc.store.state["devices"]["bus_devices"]["chat"] = ""
+            svc.store.state["app_rules"]["discord.exe"] = "chat"
+            svc.store.state["mixer"]["channels"]["chat"]["volume"] = 0.8
+            svc.store.state["mixer"]["channels"]["chat"]["muted"] = False
+            svc.store.state["mixer"]["master_volume"] = 0.3
+            svc.store.state["mixer"]["master_muted"] = False
+
+            session_vol_calls: list[dict] = []
+            master_calls: list[tuple[float, bool | None]] = []
+
+            class _FakeEngine:
+                latest_telemetry: dict = {}
+
+                def set_session_volumes(self, vols: dict) -> None:
+                    session_vol_calls.append(dict(vols))
+
+                def set_master_volume(self, vol: float, muted: bool | None = None) -> None:
+                    master_calls.append((vol, muted))
+
+                def request_master_volume(self, timeout: float = 0.5) -> tuple[float, bool]:
+                    return (0.62, False)
+
+                def stop(self) -> None:
+                    pass
+
+            svc._engine = _FakeEngine()  # type: ignore[assignment]
+            svc._engine_running = True
+            sessions = [{"exe": "Discord.exe", "exe_key": "discord.exe", "pids": [777], "active": True}]
+            svc._sessions_cache = sessions
+
+            # 1. Direct bus volume must NOT multiply by master_volume (Windows handles Master natively)
+            with svc._lock:
+                svc._apply_direct_bus_volumes_locked(sessions)
+            self.assertEqual(len(session_vol_calls), 1)
+            self.assertEqual(session_vol_calls[-1]["discord.exe"], (0.8, False))
+
+            # 2. Setting Master volume calls engine.set_master_volume and does NOT touch session volumes
+            session_vol_calls.clear()
+            svc.set_channel_volume("master", 0.45, True)
+            self.assertEqual(master_calls[-1], (0.45, True))
+            self.assertEqual(session_vol_calls, [])
+
+            # 3. Telemetry from Windows volume wheel syncs Master state in RAM
+            svc._on_engine_telemetry({"master_volume": 0.62, "master_muted": False, "master_rms_db": -22.5})
+            self.assertEqual(svc.store.state["mixer"]["master_volume"], 0.62)
+            self.assertFalse(svc.store.state["mixer"]["master_muted"])
+
+            # 4. Offline fallback when engine is not running calls set_endpoint_master_volume
+            svc._engine_running = False
+            svc._engine = None
+            with mock.patch("lsdmix.service.set_endpoint_master_volume") as mocked_cli_set:
+                svc.set_channel_volume("master", 0.25, False)
+                mocked_cli_set.assert_called_once()
+                self.assertEqual(mocked_cli_set.call_args.args[:3], ("master-dev-id", 0.25, False))
+
+            svc.stop()
+
 
 if __name__ == "__main__":
     unittest.main()
