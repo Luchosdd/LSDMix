@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+from datetime import datetime
 import math
 import sys
 import threading
 import time
+import uuid
 from typing import Any, Callable
 
 from lsdmix import __version__
 from lsdmix.app_router import WindowsAppRouter, clear_persisted_endpoints_for_devices
+from lsdmix.autoeq import export_preset_to_apo, parse_autoeq_text
 from lsdmix.autostart import is_autostart_enabled, set_autostart
 from lsdmix.config import CHANNELS, OUTPUT_CHANNELS, ConfigStore
 from lsdmix.diagnostics import build_diagnostic_report
@@ -92,6 +95,8 @@ class LSDMixService:
         self._update_status: dict[str, Any] | None = None
         self._telemetry_listeners: list[Callable[[dict[str, Any]], None]] = []
         self._telemetry_consumers: set[str] = set()
+        cur_eng = str(self.store.state.get("mic_dsp", {}).get("engine", "deepfilternet3") or "deepfilternet3")
+        self._last_non_raw_engine: str = cur_eng if cur_eng != "raw" else "deepfilternet3"
         self._hotkeys = GlobalHotkeyManager(on_action=self._handle_hotkey_action)
 
     def add_telemetry_listener(self, cb: Callable[[dict[str, Any]], None]) -> None:
@@ -143,8 +148,27 @@ class LSDMixService:
         mic_ch = st["mixer"]["channels"]["mic"]
         mic_dsp = st["mic_dsp"]
         preset = self.store.get_preset_by_id(mic_ch["active_preset_id"], "mic")
-        linear_gain = float(mic_ch["volume"]) * db_to_linear(float(mic_dsp.get("gain_db", 0.0)))
         engine_name = str(mic_dsp.get("engine") or ("deepfilternet3" if mic_dsp.get("ai_denoise_enabled", True) else "none"))
+        if engine_name == "raw":
+            # Full raw mic: unload AI/Silero, disable Gate/Compressor/Boost/EQ without losing saved sliders
+            return {
+                "bypass_all": True,
+                "engine": "none",
+                "nvidia_mode": str(mic_dsp.get("nvidia_mode", "denoiser")),
+                "nvidia_dll_path": mic_dsp.get("nvidia_dll_path") or None,
+                "ai_denoise_enabled": False,
+                "ai_strength": 0.0,
+                "post_filter_beta": 0.0,
+                "gate_enabled": False,
+                "silero_vad_enabled": False,
+                "vad_sensitivity": float(mic_dsp.get("vad_sensitivity", 0.45)),
+                "gate_threshold_db": float(mic_dsp.get("gate_threshold_db", -47.0)),
+                "compressor_enabled": False,
+                "volume": min(4.0, max(0.0, float(mic_ch["volume"]))),
+                "muted": bool(mic_ch.get("muted", False)),
+                "eq_preset": preset_to_engine_eq(preset),
+            }
+        linear_gain = float(mic_ch["volume"]) * db_to_linear(float(mic_dsp.get("gain_db", 0.0)))
         ai_enabled = engine_name != "none"
         return {
             "bypass_all": bool(mic_dsp.get("bypass_all", False)),
@@ -758,11 +782,16 @@ class LSDMixService:
                     mic_dsp[key] = updates[key]
 
             if "engine" in updates:
-                mic_dsp["ai_denoise_enabled"] = updates["engine"] != "none"
+                eng_val = str(updates["engine"] or "none")
+                mic_dsp["ai_denoise_enabled"] = eng_val not in ("none", "raw")
+                if eng_val != "raw":
+                    self._last_non_raw_engine = eng_val
+                if eng_val == "raw":
+                    mic_dsp["bypass_all"] = False
             elif "ai_denoise_enabled" in updates:
                 if not updates["ai_denoise_enabled"]:
                     mic_dsp["engine"] = "none"
-                elif mic_dsp.get("engine") == "none":
+                elif mic_dsp.get("engine") in ("none", "raw"):
                     mic_dsp["engine"] = "deepfilternet3"
 
             self.store.save()
@@ -775,6 +804,129 @@ class LSDMixService:
                         bool(mic_dsp.get("sidetone_enabled", False)),
                         float(mic_dsp.get("sidetone_volume", 0.85)),
                     )
+            return self.get_snapshot()
+
+    # --- Custom Microphone Profiles ---
+
+    def _capture_current_mic_profile_settings_locked(self) -> dict[str, Any]:
+        mic_dsp = self.store.state["mic_dsp"]
+        mic_ch = self.store.state["mixer"]["channels"]["mic"]
+        engine_name = str(
+            mic_dsp.get("engine")
+            or ("deepfilternet3" if mic_dsp.get("ai_denoise_enabled", True) else "none")
+        )
+        return {
+            "engine": engine_name,
+            "nvidia_mode": str(mic_dsp.get("nvidia_mode", "denoiser")),
+            "ai_strength": round(float(mic_dsp.get("ai_strength", 0.95)), 2),
+            "post_filter_beta": round(float(mic_dsp.get("post_filter_beta", 0.015)), 3),
+            "gate_enabled": bool(mic_dsp.get("gate_enabled", True)),
+            "gate_threshold_db": float(mic_dsp.get("gate_threshold_db", -47.0)),
+            "silero_vad_enabled": bool(mic_dsp.get("silero_vad_enabled", True)),
+            "vad_sensitivity": round(float(mic_dsp.get("vad_sensitivity", 0.45)), 2),
+            "compressor_enabled": bool(mic_dsp.get("compressor_enabled", False)),
+            "gain_db": round(float(mic_dsp.get("gain_db", 2.0)), 1),
+            "eq_preset_id": str(mic_ch.get("active_preset_id") or ""),
+        }
+
+    def save_mic_profile(
+        self,
+        name: str,
+        profile_id: str | None = None,
+        settings: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        clean_name = str(name or "").strip()[:48]
+        if not clean_name:
+            raise ValueError("El nombre del perfil no puede estar vacío")
+        with self._lock:
+            profiles: list[dict[str, Any]] = self.store.state.setdefault("mic_profiles", [])
+            if settings is not None:
+                base = self._capture_current_mic_profile_settings_locked()
+                for k in base:
+                    if k in settings:
+                        base[k] = settings[k]
+                captured = base
+            else:
+                captured = self._capture_current_mic_profile_settings_locked()
+
+            entry: dict[str, Any] | None = None
+            if profile_id:
+                for p in profiles:
+                    if p.get("id") == profile_id:
+                        p["name"] = clean_name
+                        p["settings"] = captured
+                        entry = p
+                        break
+            if entry is None:
+                new_id = f"micprof_{uuid.uuid4().hex[:10]}"
+                entry = {"id": new_id, "name": clean_name, "settings": captured}
+                profiles.append(entry)
+
+            self.store.state["active_mic_profile_id"] = entry["id"]
+            self.store.save()
+            return {"profile": entry, "state": self.get_snapshot()}
+
+    def apply_mic_profile(self, profile_id: str) -> dict[str, Any]:
+        with self._lock:
+            profiles: list[dict[str, Any]] = self.store.state.get("mic_profiles", [])
+            target = next((p for p in profiles if p.get("id") == profile_id), None)
+            if target is None:
+                raise ValueError(f"Perfil de micrófono no encontrado: {profile_id}")
+            s = target.get("settings") or {}
+            mic_dsp = self.store.state["mic_dsp"]
+            engine_name = str(s.get("engine", "deepfilternet3"))
+            if engine_name not in ("rnnoise", "deepfilternet3", "dpdfnet", "nvidia_maxine", "none", "raw"):
+                engine_name = "deepfilternet3"
+            mic_dsp["bypass_all"] = False
+            mic_dsp["engine"] = engine_name
+            mic_dsp["ai_denoise_enabled"] = engine_name not in ("none", "raw")
+            for key in (
+                "nvidia_mode",
+                "ai_strength",
+                "post_filter_beta",
+                "gate_enabled",
+                "gate_threshold_db",
+                "silero_vad_enabled",
+                "vad_sensitivity",
+                "compressor_enabled",
+                "gain_db",
+            ):
+                if key in s:
+                    mic_dsp[key] = s[key]
+
+            eq_id = s.get("eq_preset_id")
+            if eq_id:
+                resolved_preset = self.store.get_preset_by_id(str(eq_id), "mic")
+                self.store.state["mixer"]["channels"]["mic"]["active_preset_id"] = resolved_preset["id"]
+
+            self.store.state["active_mic_profile_id"] = profile_id
+            self.store.save()
+            if self._engine:
+                self._engine.set_mic_config(self._build_mic_dsp_payload())
+            snap = self.get_snapshot()
+        self._emit_event({"type": "state", "data": snap})
+        return snap
+
+    def rename_mic_profile(self, profile_id: str, new_name: str) -> dict[str, Any]:
+        clean_name = str(new_name or "").strip()[:48]
+        if not clean_name:
+            raise ValueError("El nombre del perfil no puede estar vacío")
+        with self._lock:
+            profiles: list[dict[str, Any]] = self.store.state.get("mic_profiles", [])
+            target = next((p for p in profiles if p.get("id") == profile_id), None)
+            if target is None:
+                raise ValueError(f"Perfil de micrófono no encontrado: {profile_id}")
+            target["name"] = clean_name
+            self.store.save()
+            return self.get_snapshot()
+
+    def delete_mic_profile(self, profile_id: str) -> dict[str, Any]:
+        with self._lock:
+            profiles: list[dict[str, Any]] = self.store.state.get("mic_profiles", [])
+            self.store.state["mic_profiles"] = [p for p in profiles if p.get("id") != profile_id]
+            if self.store.state.get("active_mic_profile_id") == profile_id:
+                self.store.state["active_mic_profile_id"] = None
+            self.store.save()
             return self.get_snapshot()
 
     def assign_app_to_channel(self, exe_name: str, channel: str | None) -> dict[str, Any]:
@@ -832,12 +984,21 @@ class LSDMixService:
                     deduped.sort(
                         key=lambda p: (
                             0 if (p.get("name", "").strip().lower() == "predeterminado") else 1,
+                            0 if p.get("is_favorite") else 1,
                             0 if p.get("is_custom") else 1,
                             0 if (p.get("channel") == channel) else 1,
                             p.get("name", "").lower(),
                         )
                     )
                     all_p = deduped
+                else:
+                    all_p.sort(
+                        key=lambda p: (
+                            0 if p.get("is_favorite") else 1,
+                            0 if p.get("is_custom") else 1,
+                            p.get("name", "").lower(),
+                        )
+                    )
                 self._presets_cache[channel] = all_p
                 cached = all_p
 
@@ -866,7 +1027,149 @@ class LSDMixService:
         with self._lock:
             self.store.delete_preset(preset_id)
             self._presets_cache.clear()
+            # Reassign any channel whose active preset was deleted to a valid fallback
+            fallback_changed = False
+            for ch in CHANNELS:
+                ch_cfg = self.store.state["mixer"]["channels"].get(ch)
+                if ch_cfg and ch_cfg.get("active_preset_id") == preset_id:
+                    candidates = self.get_presets_cached(channel=ch)["presets"]
+                    fallback = next(
+                        (p for p in candidates if p.get("name", "").strip().lower() in ("predeterminado", "flat")),
+                        candidates[0] if candidates else self.store.get_preset_by_id(f"builtin-flat-{ch}", ch),
+                    )
+                    ch_cfg["active_preset_id"] = fallback["id"]
+                    fallback_changed = True
+                    if self._engine:
+                        if ch == "mic":
+                            self._engine.set_mic_config(self._build_mic_dsp_payload())
+                        elif self.store.state["devices"]["bus_devices"].get(ch):
+                            self._engine.set_bus_preset(ch, fallback)
+            if fallback_changed:
+                self.store.save()
             return self.get_snapshot()
+
+    def toggle_preset_favorite(self, preset_id: str, is_favorite: bool | None = None) -> dict[str, Any]:
+        with self._lock:
+            new_val = self.store.toggle_preset_favorite(preset_id, is_favorite=is_favorite)
+            self._presets_cache.clear()
+            return {"preset_id": preset_id, "is_favorite": new_val, "state": self.get_snapshot()}
+
+    def rename_preset(self, preset_id: str, name: str) -> dict[str, Any]:
+        with self._lock:
+            updated = self.store.rename_preset(preset_id, name)
+            self._presets_cache.clear()
+            return {"preset": updated, "state": self.get_snapshot()}
+
+    def clone_preset(
+        self,
+        preset_id: str,
+        target_channel: str,
+        name: str | None = None,
+        activate: bool = False,
+    ) -> dict[str, Any]:
+        with self._lock:
+            cloned = self.store.clone_preset(preset_id, target_channel, new_name=name)
+            self._presets_cache.clear()
+            if activate and target_channel in CHANNELS:
+                self.store.state["mixer"]["channels"][target_channel]["active_preset_id"] = cloned["id"]
+                if self._engine:
+                    if target_channel == "mic":
+                        self._engine.set_mic_config(self._build_mic_dsp_payload())
+                    elif self.store.state["devices"]["bus_devices"].get(target_channel):
+                        self._engine.set_bus_preset(target_channel, cloned)
+                self.store.save()
+            return {"preset": cloned, "state": self.get_snapshot()}
+
+    def import_autoeq_preset(
+        self,
+        text: str,
+        channel: str = "media",
+        name: str | None = None,
+        save: bool = False,
+        activate: bool = True,
+        channels: list[str] | None = None,
+    ) -> dict[str, Any]:
+        if channel not in CHANNELS:
+            raise ValueError(f"Canal no válido: {channel}")
+        parsed = parse_autoeq_text(text, channel=channel, default_name=name or "AutoEq Import")
+        if not save:
+            return parsed
+
+        target_channels: list[str] = []
+        if channels:
+            for ch in channels:
+                if ch not in CHANNELS:
+                    raise ValueError(f"Canal no válido: {ch}")
+                if ch not in target_channels:
+                    target_channels.append(ch)
+        if not target_channels:
+            target_channels = [channel]
+
+        saved_presets: list[dict[str, Any]] = []
+        final_state: dict[str, Any] = {}
+        for ch in target_channels:
+            ch_preset = {**parsed["preset"], "channel": ch}
+            ch_preset.pop("id", None)
+            res = self.save_preset(ch_preset, activate=activate)
+            saved_presets.append(res["preset"])
+            final_state = res["state"]
+
+        return {
+            "preset": saved_presets[0],
+            "presets": saved_presets,
+            "channels": target_channels,
+            "warnings": parsed["warnings"],
+            "stats": parsed["stats"],
+            "state": final_state,
+        }
+
+    def export_backup(self) -> dict[str, Any]:
+        with self._lock:
+            stamp = datetime.now().strftime("%Y%m%d")
+            return {
+                "filename": f"LSDMix_Backup_{stamp}.json",
+                "backup": self.store.export_backup(),
+            }
+
+    def import_backup(self, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            summary = self.store.import_backup(payload)
+            self._presets_cache.clear()
+            cur_eng = str(self.store.state.get("mic_dsp", {}).get("engine", "deepfilternet3") or "deepfilternet3")
+            if cur_eng != "raw":
+                self._last_non_raw_engine = cur_eng
+
+            if self._engine:
+                mx = self.store.state["mixer"]
+                self._engine.set_chatmix(float(mx.get("chatmix_balance", 0.0)))
+                for ch in OUTPUT_CHANNELS:
+                    ch_cfg = mx["channels"][ch]
+                    self._engine.set_bus_volume(ch, float(ch_cfg["volume"]), bool(ch_cfg["muted"]))
+                    if self.store.state["devices"]["bus_devices"].get(ch):
+                        preset = self.store.get_preset_by_id(ch_cfg["active_preset_id"], ch)
+                        self._engine.set_bus_preset(ch, preset)
+                self._engine.set_mic_config(self._build_mic_dsp_payload())
+
+            if self._sessions_cache:
+                self._sync_app_routing_locked(self._sessions_cache)
+                self._schedule_direct_bus_volumes(None)
+
+            hk = self.store.state.get("hotkeys", {})
+            hk_enabled = bool(hk.get("enabled", False))
+            hk_bindings = dict(hk.get("bindings", {}))
+
+        self._hotkeys.update(hk_enabled, hk_bindings)
+        return {"summary": summary, "state": self.get_snapshot()}
+
+    def export_preset_apo(self, preset_id: str, channel: str = "game") -> dict[str, str]:
+        with self._lock:
+            preset = self.store.get_preset_by_id(preset_id, channel)
+            apo_text = export_preset_to_apo(preset)
+            safe_name = "".join(
+                ch if (ch.isalnum() or ch in ("-", "_")) else "_"
+                for ch in (preset.get("name") or "LSDMix_Preset").strip()
+            ).strip("_") or "LSDMix_Preset"
+            return {"filename": f"{safe_name}.txt", "text": apo_text}
 
     def update_devices(self, device_updates: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
@@ -993,16 +1296,37 @@ class LSDMixService:
             elif action == "chatmix_center":
                 snap = self.set_chatmix(0.0)
             elif action == "preset_game_cycle":
-                game_presets = [
-                    p
-                    for p in self.store.state.get("custom_presets", [])
-                    if p.get("channel") == "game" and p.get("is_custom")
-                ]
-                if len(game_presets) >= 2:
+                game_all = self.get_presets_cached(channel="game")["presets"]
+                pool = [p for p in game_all if p.get("is_favorite")]
+                if len(pool) < 2:
+                    pool = [p for p in game_all if p.get("is_custom")]
+                if len(pool) >= 2:
                     cur_id = self.store.state["mixer"]["channels"]["game"]["active_preset_id"]
-                    ids = [p["id"] for p in game_presets]
+                    ids = [p["id"] for p in pool]
                     next_idx = (ids.index(cur_id) + 1) % len(ids) if cur_id in ids else 0
                     snap = self.set_channel_preset("game", ids[next_idx])
+                    if hk.get("mic_mute_beep", True):
+                        play_mic_beep(False)
+            elif action == "mic_toggle_raw":
+                cur_eng = str(self.store.state.get("mic_dsp", {}).get("engine", "deepfilternet3"))
+                if cur_eng == "raw":
+                    target_eng = self._last_non_raw_engine if self._last_non_raw_engine != "raw" else "deepfilternet3"
+                else:
+                    self._last_non_raw_engine = cur_eng
+                    target_eng = "raw"
+                snap = self.update_mic_dsp({"engine": target_eng})
+                if hk.get("mic_mute_beep", True):
+                    play_mic_beep(target_eng == "raw")
+            elif action == "preset_mic_profile_cycle":
+                profiles = self.store.state.get("mic_profiles", [])
+                if profiles:
+                    cur_pid = self.store.state.get("active_mic_profile_id")
+                    ids = [p.get("id") for p in profiles if p.get("id")]
+                    if ids:
+                        next_idx = (ids.index(cur_pid) + 1) % len(ids) if cur_pid in ids else 0
+                        self.apply_mic_profile(str(ids[next_idx]))
+                        if hk.get("mic_mute_beep", True):
+                            play_mic_beep(False)
             else:
                 # Per-channel actions: <channel>_vol_up, <channel>_vol_down, <channel>_mute
                 for ch in ("master", "game", "chat", "media", "aux", "mic"):
@@ -1055,6 +1379,8 @@ class LSDMixService:
                 "device_bindings": self.store.state["devices"],
                 "mixer": self.store.state["mixer"],
                 "mic_dsp": self.store.state["mic_dsp"],
+                "mic_profiles": self.store.state.get("mic_profiles", []),
+                "active_mic_profile_id": self.store.state.get("active_mic_profile_id"),
                 "app_rules": rules,
                 "sessions": sessions_enriched,
                 "settings": settings,

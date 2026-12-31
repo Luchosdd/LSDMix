@@ -1,4 +1,4 @@
-/* Tab 3: Microphone Calibration, Multi-Engine AI Selector, Silero VAD & 10s Test */
+/* Tab 3: Microphone Profiles, Multi-Engine AI/Raw Selector, Silero VAD, Tooltips & 10s Test */
 
 import {
   ENGINE_CATALOG,
@@ -13,15 +13,240 @@ import {
 import { api, dbToPct, debounce, esc, showToast, state } from "./state.js";
 
 let lastMicTestPhase = "idle";
+let profileModalMode = "create"; // "create" | "rename"
+let profileModalTargetId = null;
+let tooltipsInitialized = false;
+
+function currentSelectedEngine(dsp) {
+  return dsp.engine || (dsp.ai_denoise_enabled === false ? "none" : "deepfilternet3");
+}
+
+function isActiveMicProfileDirty(snap) {
+  const activeId = snap?.active_mic_profile_id;
+  if (!activeId) return false;
+  const prof = (snap.mic_profiles || []).find((p) => p.id === activeId);
+  if (!prof || !prof.settings) return false;
+  const s = prof.settings;
+  const dsp = snap.mic_dsp || {};
+  const liveEqId = String(snap.mixer?.channels?.mic?.active_preset_id || "");
+
+  const liveEng = currentSelectedEngine(dsp);
+  if (String(s.engine || "deepfilternet3") !== liveEng) return true;
+  if (String(s.nvidia_mode || "denoiser") !== String(dsp.nvidia_mode || "denoiser")) return true;
+  if (Math.round(Number(s.ai_strength ?? 0.95) * 100) !== Math.round(Number(dsp.ai_strength ?? 0.95) * 100)) return true;
+  if (Math.round(Number(s.post_filter_beta ?? 0.015) * 1000) !== Math.round(Number(dsp.post_filter_beta ?? 0.015) * 1000)) return true;
+  if (Boolean(s.gate_enabled) !== Boolean(dsp.gate_enabled)) return true;
+  if (Number(s.gate_threshold_db ?? -47) !== Number(dsp.gate_threshold_db ?? -47)) return true;
+  if (Boolean(s.silero_vad_enabled !== false) !== Boolean(dsp.silero_vad_enabled !== false)) return true;
+  if (Math.round(Number(s.vad_sensitivity ?? 0.45) * 100) !== Math.round(Number(dsp.vad_sensitivity ?? 0.45) * 100)) return true;
+  if (Boolean(s.compressor_enabled) !== Boolean(dsp.compressor_enabled)) return true;
+  if (Math.round(Number(s.gain_db ?? 2.0) * 10) !== Math.round(Number(dsp.gain_db ?? 2.0) * 10)) return true;
+  if (String(s.eq_preset_id || "") !== liveEqId) return true;
+  return false;
+}
+
+function renderProfileSummaryChips() {
+  const wrap = document.getElementById("mic-prof-summary-preview");
+  if (!wrap || !state.snapshot) return;
+  const dsp = state.snapshot.mic_dsp || {};
+  const eng = currentSelectedEngine(dsp);
+  const engLabel = ENGINE_SHORT_LABEL[eng] || eng;
+  const chips = [engLabel];
+
+  if (eng === "raw") {
+    chips.push("Sin IA, EQ, Gate ni Boost");
+  } else {
+    if (eng === "nvidia_maxine") {
+      const m = dsp.nvidia_mode || "denoiser";
+      chips.push(m === "studio_voice" ? "Studio Voice" : m === "dereverb_denoiser" ? "Anti-Eco" : "Denoise");
+    }
+    if (eng !== "none") {
+      chips.push(`Limpieza ${Math.round((dsp.ai_strength ?? 0.95) * 100)}%`);
+    }
+    if (dsp.gate_enabled) {
+      chips.push(`Gate ${Number(dsp.gate_threshold_db ?? -47)} dB`);
+      if (dsp.silero_vad_enabled !== false) {
+        chips.push(`Silero ${Math.round((dsp.vad_sensitivity ?? 0.45) * 100)}%`);
+      }
+    } else {
+      chips.push("Gate OFF");
+    }
+    if (dsp.compressor_enabled) chips.push("Nivelador ON");
+    const gainDb = Number(dsp.gain_db ?? 2.0);
+    chips.push(`Boost ${gainDb >= 0 ? "+" : ""}${gainDb.toFixed(1)} dB`);
+
+    const eqId = state.snapshot.mixer?.channels?.mic?.active_preset_id;
+    const eqPreset = (state.presetsByChannel["mic"] || []).find((p) => p.id === eqId);
+    if (eqPreset?.name) chips.push(`EQ: ${eqPreset.name}`);
+  }
+
+  wrap.innerHTML = chips.map((c) => `<span class="mic-prof-chip">${esc(c)}</span>`).join("");
+}
+
+function openMicProfileModal(mode, targetProfile = null) {
+  profileModalMode = mode;
+  profileModalTargetId = targetProfile ? targetProfile.id : null;
+  const overlay = document.getElementById("mic-profile-modal-overlay");
+  const titleEl = document.getElementById("mic-prof-modal-title");
+  const subEl = document.getElementById("mic-prof-modal-sub");
+  const saveBtn = document.getElementById("mic-prof-modal-save");
+  const input = document.getElementById("mic-prof-name-input");
+  const summaryWrap = document.getElementById("mic-prof-summary-wrap");
+  if (!overlay || !input) return;
+
+  if (mode === "rename" && targetProfile) {
+    titleEl.textContent = "Renombrar perfil de micrófono";
+    subEl.textContent = "Elegí un nuevo nombre para este perfil.";
+    saveBtn.textContent = "Renombrar";
+    input.value = targetProfile.name || "";
+    summaryWrap.classList.add("hidden");
+  } else {
+    titleEl.textContent = "Guardar perfil de micrófono";
+    subEl.textContent = "Captura el motor IA, sliders, Gate, Silero VAD, nivelador, boost y EQ de voz actuales.";
+    saveBtn.textContent = "Guardar perfil";
+    input.value = "";
+    summaryWrap.classList.remove("hidden");
+    renderProfileSummaryChips();
+  }
+
+  overlay.classList.remove("hidden");
+  setTimeout(() => {
+    input.focus();
+    input.select();
+  }, 20);
+}
+
+function closeMicProfileModal() {
+  const overlay = document.getElementById("mic-profile-modal-overlay");
+  if (overlay) overlay.classList.add("hidden");
+}
+
+function setContainerDisabled(containerEl, disabled) {
+  if (!containerEl) return;
+  containerEl.classList.toggle("dsp-disabled", disabled);
+  containerEl.querySelectorAll("input, select, button").forEach((el) => {
+    if (disabled) {
+      el.setAttribute("disabled", "disabled");
+    } else {
+      el.removeAttribute("disabled");
+    }
+  });
+}
+
+function renderMicProfilesBar(onHeaderRefresh) {
+  const pillsWrap = document.getElementById("mic-profiles-pills");
+  const dirtyBadge = document.getElementById("mic-profile-dirty");
+  const btnUpdate = document.getElementById("btn-mic-prof-update");
+  const btnRename = document.getElementById("btn-mic-prof-rename");
+  const btnDelete = document.getElementById("btn-mic-prof-delete");
+  if (!pillsWrap || !state.snapshot) return;
+
+  const profiles = state.snapshot.mic_profiles || [];
+  const activeId = state.snapshot.active_mic_profile_id || null;
+  const activeProf = profiles.find((p) => p.id === activeId) || null;
+  const dirty = activeProf ? isActiveMicProfileDirty(state.snapshot) : false;
+
+  pillsWrap.innerHTML = "";
+  if (!profiles.length) {
+    pillsWrap.innerHTML = `<span class="mic-profiles-empty">Sin perfiles guardados · configurá tu mic y tocá «+ Nuevo perfil»</span>`;
+  } else {
+    for (const p of profiles) {
+      const btn = document.createElement("button");
+      btn.className = `mic-profile-pill ${p.id === activeId ? "active" : ""}`;
+      btn.innerHTML = `<span class="pill-dot"></span><span>${esc(p.name)}</span>`;
+      btn.title = `Aplicar perfil «${p.name}»`;
+      btn.addEventListener("click", async () => {
+        try {
+          const eng = p.settings?.engine;
+          if (eng && eng !== "raw") {
+            state.pendingMicEngine = eng;
+            state.pendingMicSince = Date.now();
+          } else {
+            state.pendingMicEngine = null;
+          }
+          state.snapshot = await api("POST", `/api/mic/profiles/${encodeURIComponent(p.id)}/apply`);
+          renderMicTab(onHeaderRefresh);
+          if (onHeaderRefresh) onHeaderRefresh();
+          showToast(`Perfil aplicado → ${p.name}`);
+        } catch (err) {
+          state.pendingMicEngine = null;
+          showToast(err.message || "Error al aplicar perfil de micrófono");
+        }
+      });
+      pillsWrap.appendChild(btn);
+    }
+  }
+
+  if (dirtyBadge) dirtyBadge.classList.toggle("hidden", !dirty);
+  if (btnUpdate) btnUpdate.classList.toggle("hidden", !(activeProf && dirty));
+  if (btnRename) btnRename.classList.toggle("hidden", !activeProf);
+  if (btnDelete) btnDelete.classList.toggle("hidden", !activeProf);
+}
+
+function initInfoTooltips() {
+  if (tooltipsInitialized) return;
+  tooltipsInitialized = true;
+  const tipEl = document.getElementById("global-tooltip");
+  if (!tipEl) return;
+
+  let activeTarget = null;
+
+  function showTip(target) {
+    const text = target.getAttribute("data-tip");
+    if (!text) return;
+    activeTarget = target;
+    tipEl.textContent = text;
+    tipEl.classList.remove("hidden");
+    const rect = target.getBoundingClientRect();
+    const tw = tipEl.offsetWidth || 260;
+    const th = tipEl.offsetHeight || 60;
+    const pad = 10;
+
+    let left = rect.left + rect.width / 2 - tw / 2;
+    left = Math.max(pad, Math.min(window.innerWidth - tw - pad, left));
+
+    let top = rect.top - th - 8;
+    if (top < pad) {
+      top = Math.min(window.innerHeight - th - pad, rect.bottom + 8);
+    }
+    tipEl.style.left = `${Math.round(left)}px`;
+    tipEl.style.top = `${Math.round(top)}px`;
+  }
+
+  function hideTip() {
+    activeTarget = null;
+    tipEl.classList.add("hidden");
+  }
+
+  document.addEventListener("mouseenter", (ev) => {
+    const t = ev.target?.closest?.(".info-tip[data-tip]");
+    if (t) showTip(t);
+  }, true);
+  document.addEventListener("mouseleave", (ev) => {
+    if (activeTarget && ev.target === activeTarget) hideTip();
+  }, true);
+  document.addEventListener("focusin", (ev) => {
+    const t = ev.target?.closest?.(".info-tip[data-tip]");
+    if (t) showTip(t);
+  });
+  document.addEventListener("focusout", (ev) => {
+    if (activeTarget && ev.target === activeTarget) hideTip();
+  });
+  document.addEventListener("scroll", () => {
+    if (activeTarget) hideTip();
+  }, true);
+}
 
 export function updateMicFallbackWarn() {
   const warnEl = document.getElementById("mic-fallback-warn");
   if (!warnEl || !state.snapshot) return;
   const dsp = state.snapshot.mic_dsp || {};
   const caps = state.snapshot.engine_capabilities || {};
-  const selectedEngine = dsp.engine || (dsp.ai_denoise_enabled === false ? "none" : "deepfilternet3");
+  const selectedEngine = currentSelectedEngine(dsp);
   const liveFallback = state.snapshot.telemetry?.mic?.fallback_note;
-  if (selectedEngine === "nvidia_maxine" && caps.nvidia_maxine && !caps.nvidia_maxine.available) {
+  if (selectedEngine === "raw") {
+    warnEl.classList.add("hidden");
+  } else if (selectedEngine === "nvidia_maxine" && caps.nvidia_maxine && !caps.nvidia_maxine.available) {
     warnEl.classList.remove("hidden");
     warnEl.innerHTML =
       "<strong>NVIDIA Audio Effects SDK no detectado:</strong> Si tenés una placa GeForce RTX, instalá el paquete oficial gratuito <em>NVIDIA Audio Effects SDK Redistributable</em>. Mientras tanto, LSDMix usa <strong>DeepFilterNet 3</strong> automáticamente como respaldo.";
@@ -37,7 +262,11 @@ export function renderMicTab(onHeaderRefresh) {
   if (!state.snapshot || state.isDraggingRange) return;
   const dsp = state.snapshot.mic_dsp || {};
   const caps = state.snapshot.engine_capabilities || {};
-  const selectedEngine = dsp.engine || (dsp.ai_denoise_enabled === false ? "none" : "deepfilternet3");
+  const selectedEngine = currentSelectedEngine(dsp);
+  const isRaw = selectedEngine === "raw";
+  const isNoneOrRaw = selectedEngine === "none" || isRaw;
+
+  renderMicProfilesBar(onHeaderRefresh);
 
   const grid = document.getElementById("mic-engine-grid");
   grid.innerHTML = "";
@@ -58,7 +287,7 @@ export function renderMicTab(onHeaderRefresh) {
       <span class="engine-opt-sub">${eng.shortSub}</span>
     `;
     btn.addEventListener("click", async () => {
-      state.pendingMicEngine = eng.id;
+      state.pendingMicEngine = eng.id === "raw" ? null : eng.id;
       state.pendingMicSince = Date.now();
       if (onHeaderRefresh) onHeaderRefresh();
       try {
@@ -81,7 +310,9 @@ export function renderMicTab(onHeaderRefresh) {
 
   const aiBadge = document.getElementById("mic-ai-badge");
   if (aiBadge) {
-    const liveEng = dsp.bypass_all
+    const liveEng = isRaw
+      ? "raw"
+      : dsp.bypass_all
       ? "bypass"
       : state.snapshot.telemetry?.mic?.active_engine || selectedEngine;
     aiBadge.textContent = `Activo: ${ENGINE_SHORT_LABEL[liveEng] || liveEng}`;
@@ -96,8 +327,10 @@ export function renderMicTab(onHeaderRefresh) {
 
   updateMicFallbackWarn();
 
-  const isNone = selectedEngine === "none";
-  document.getElementById("mic-engine-subcontrols").classList.toggle("hidden", isNone);
+  const rawBanner = document.getElementById("mic-raw-banner");
+  if (rawBanner) rawBanner.classList.toggle("hidden", !isRaw);
+
+  document.getElementById("mic-engine-subcontrols").classList.toggle("hidden", isNoneOrRaw);
   document.getElementById("ctrl-nv-mode-wrap").classList.toggle("hidden", selectedEngine !== "nvidia_maxine");
   document.getElementById("ctrl-pf-wrap").classList.toggle("hidden", selectedEngine !== "deepfilternet3");
 
@@ -119,7 +352,7 @@ export function renderMicTab(onHeaderRefresh) {
   document.getElementById("mic-gate-slider").value = String(gateDb);
   document.getElementById("mic-gate-val").textContent = `${gateDb} dB`;
   document.getElementById("mic-gate-marker").style.left = `${dbToPct(gateDb)}%`;
-  document.getElementById("mic-gate-marker").style.display = dsp.gate_enabled ? "block" : "none";
+  document.getElementById("mic-gate-marker").style.display = !isRaw && dsp.gate_enabled ? "block" : "none";
 
   const sileroOn = dsp.silero_vad_enabled !== false;
   document.getElementById("mic-silero-toggle").checked = sileroOn;
@@ -143,8 +376,20 @@ export function renderMicTab(onHeaderRefresh) {
   stBtn.className = `btn-toggle ${dsp.sidetone_enabled ? "active-info" : ""}`;
 
   const byBtn = document.getElementById("btn-mic-bypass");
-  byBtn.innerHTML = `${SVG_BYPASS} Comparar A/B: ${dsp.bypass_all ? "CRUDO" : "DSP"}`;
-  byBtn.className = `btn-toggle ${dsp.bypass_all ? "active-warn" : ""}`;
+  if (isRaw) {
+    byBtn.innerHTML = `${SVG_BYPASS} Comparar A/B: Crudo`;
+    byBtn.className = "btn-toggle active-warn";
+    byBtn.setAttribute("disabled", "disabled");
+  } else {
+    byBtn.removeAttribute("disabled");
+    byBtn.innerHTML = `${SVG_BYPASS} Comparar A/B: ${dsp.bypass_all ? "CRUDO" : "DSP"}`;
+    byBtn.className = `btn-toggle ${dsp.bypass_all ? "active-warn" : ""}`;
+  }
+
+  // Disable Noise Gate/Silero, Compressor/Boost, and Voice EQ in Crudo mode (Sidetone stays enabled!)
+  setContainerDisabled(document.getElementById("mic-gate-card"), isRaw);
+  setContainerDisabled(document.getElementById("mic-gain-dsp-group"), isRaw);
+  setContainerDisabled(document.getElementById("mic-eq-card"), isRaw);
 
   const listWrap = document.getElementById("mic-preset-list");
   const micPresets = state.presetsByChannel["mic"] || [];
@@ -153,8 +398,10 @@ export function renderMicTab(onHeaderRefresh) {
   for (const p of micPresets) {
     const btn = document.createElement("button");
     btn.className = `preset-item ${p.id === activeMicId ? "active" : ""}`;
-    btn.innerHTML = `<span>${esc(p.name)}</span>${p.is_favorite ? `<span class="preset-tag">Fav</span>` : ""}`;
+    if (isRaw) btn.setAttribute("disabled", "disabled");
+    btn.innerHTML = `<span class="preset-item-name">${p.is_favorite ? "★ " : ""}${esc(p.name)}</span>${p.is_custom ? `<span class="preset-tag custom">Custom</span>` : p.is_favorite ? `<span class="preset-tag">Fav</span>` : ""}`;
     btn.addEventListener("click", async () => {
+      if (isRaw) return;
       await api("POST", "/api/mixer/preset", { channel: "mic", preset_id: p.id });
       showToast(`Micrófono EQ → ${p.name}`);
     });
@@ -209,10 +456,97 @@ export function updateMicTestUI(mt) {
 }
 
 export function bindMicEvents(onOpenMicEq, onHeaderRefresh) {
+  initInfoTooltips();
+
   const pushMic = debounce(async (patch) => {
     await api("POST", "/api/mic/dsp", patch);
   }, 40);
 
+  // Mic Profiles Bar actions
+  document.getElementById("btn-mic-prof-new").addEventListener("click", () => {
+    openMicProfileModal("create");
+  });
+  document.getElementById("btn-mic-prof-update").addEventListener("click", async () => {
+    const activeId = state.snapshot?.active_mic_profile_id;
+    const prof = (state.snapshot?.mic_profiles || []).find((p) => p.id === activeId);
+    if (!prof) return;
+    try {
+      const res = await api("POST", "/api/mic/profiles", {
+        name: prof.name,
+        profile_id: prof.id,
+      });
+      state.snapshot = res.state;
+      renderMicProfilesBar(onHeaderRefresh);
+      showToast(`Perfil actualizado → ${prof.name}`);
+    } catch (err) {
+      showToast(err.message || "Error al guardar cambios del perfil");
+    }
+  });
+  document.getElementById("btn-mic-prof-rename").addEventListener("click", () => {
+    const activeId = state.snapshot?.active_mic_profile_id;
+    const prof = (state.snapshot?.mic_profiles || []).find((p) => p.id === activeId);
+    if (!prof) return;
+    openMicProfileModal("rename", prof);
+  });
+  document.getElementById("btn-mic-prof-delete").addEventListener("click", async () => {
+    const activeId = state.snapshot?.active_mic_profile_id;
+    const prof = (state.snapshot?.mic_profiles || []).find((p) => p.id === activeId);
+    if (!prof) return;
+    if (!confirm(`¿Eliminar el perfil de micrófono «${prof.name}»?`)) return;
+    try {
+      state.snapshot = await api("DELETE", `/api/mic/profiles/${encodeURIComponent(prof.id)}`);
+      renderMicProfilesBar(onHeaderRefresh);
+      showToast(`Perfil eliminado → ${prof.name}`);
+    } catch (err) {
+      showToast(err.message || "Error al eliminar el perfil");
+    }
+  });
+
+  // Mic Profile Modal actions
+  async function submitMicProfileModal() {
+    const input = document.getElementById("mic-prof-name-input");
+    const name = (input?.value || "").trim();
+    if (!name) {
+      showToast("Ingresá un nombre para el perfil");
+      input?.focus();
+      return;
+    }
+    try {
+      if (profileModalMode === "rename" && profileModalTargetId) {
+        state.snapshot = await api(
+          "PATCH",
+          `/api/mic/profiles/${encodeURIComponent(profileModalTargetId)}`,
+          { name }
+        );
+        showToast(`Perfil renombrado → ${name}`);
+      } else {
+        const res = await api("POST", "/api/mic/profiles", { name });
+        state.snapshot = res.state;
+        showToast(`Perfil guardado → ${name}`);
+      }
+      closeMicProfileModal();
+      renderMicProfilesBar(onHeaderRefresh);
+    } catch (err) {
+      showToast(err.message || "No se pudo guardar el perfil");
+    }
+  }
+
+  document.getElementById("mic-prof-modal-close").addEventListener("click", closeMicProfileModal);
+  document.getElementById("mic-prof-modal-cancel").addEventListener("click", closeMicProfileModal);
+  document.getElementById("mic-prof-modal-save").addEventListener("click", submitMicProfileModal);
+  document.getElementById("mic-prof-name-input").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      submitMicProfileModal();
+    } else if (ev.key === "Escape") {
+      closeMicProfileModal();
+    }
+  });
+  document.getElementById("mic-profile-modal-overlay").addEventListener("click", (ev) => {
+    if (ev.target.id === "mic-profile-modal-overlay") closeMicProfileModal();
+  });
+
+  // Engine & DSP sliders
   document.getElementById("mic-nv-mode").addEventListener("change", async (ev) => {
     state.snapshot = await api("POST", "/api/mic/dsp", { nvidia_mode: ev.target.value, bypass_all: false });
     renderMicTab(onHeaderRefresh);
@@ -267,12 +601,14 @@ export function bindMicEvents(onOpenMicEq, onHeaderRefresh) {
     await api("POST", "/api/mic/dsp", { sidetone_enabled: !cur });
   });
   document.getElementById("btn-mic-bypass").addEventListener("click", async () => {
+    if (currentSelectedEngine(state.snapshot?.mic_dsp || {}) === "raw") return;
     const cur = Boolean(state.snapshot?.mic_dsp?.bypass_all);
     state.snapshot = await api("POST", "/api/mic/dsp", { bypass_all: !cur });
     renderMicTab(onHeaderRefresh);
     if (onHeaderRefresh) onHeaderRefresh();
   });
   document.getElementById("btn-mic-open-eq").addEventListener("click", () => {
+    if (currentSelectedEngine(state.snapshot?.mic_dsp || {}) === "raw") return;
     onOpenMicEq();
   });
 

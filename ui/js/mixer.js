@@ -279,10 +279,13 @@ export function syncMixerDOM() {
         devNameEl.textContent = n;
         devNameEl.title = n;
         const engKey = snap.mic_dsp?.engine || (snap.mic_dsp?.ai_denoise_enabled ? "deepfilternet3" : "none");
-        const displayKey = snap.mic_dsp?.bypass_all
-          ? "bypass"
-          : snap.telemetry?.mic?.active_engine || engKey;
-        const on = displayKey !== "none" && displayKey !== "bypass";
+        const displayKey =
+          engKey === "raw"
+            ? "raw"
+            : snap.mic_dsp?.bypass_all
+            ? "bypass"
+            : snap.telemetry?.mic?.active_engine || engKey;
+        const on = displayKey !== "none" && displayKey !== "bypass" && displayKey !== "raw";
         devTagEl.textContent = ENGINE_SHORT_LABEL[displayKey] || displayKey;
         devTagEl.className = `mode-tag ${on ? "dsp" : "vol"}`;
         const hint = document.getElementById("mic-vmic-hint");
@@ -319,13 +322,14 @@ export function syncMixerDOM() {
           const found = (state.presetsByChannel[meta.id] || []).find((p) => p.id === curId);
           if (found) list.unshift(found);
         }
-        const sig = list.map((p) => `${p.id}:${p.name}`).join("|");
+        const sig = list.map((p) => `${p.id}:${p.name}:${p.is_favorite ? 1 : 0}:${p.is_custom ? 1 : 0}`).join("|");
         if (sel.dataset.sig !== sig) {
           sel.innerHTML = "";
           for (const p of list) {
             const opt = document.createElement("option");
             opt.value = p.id;
-            opt.textContent = (p.is_custom ? "★ " : "") + p.name;
+            const prefix = p.is_favorite ? "★ " : p.is_custom ? "● " : "";
+            opt.textContent = prefix + p.name;
             sel.appendChild(opt);
           }
           sel.dataset.sig = sig;

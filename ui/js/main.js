@@ -36,7 +36,9 @@ function renderHeaderStatus() {
     const telEng = state.snapshot.telemetry?.mic?.active_engine || "";
     let activeEng = telEng || dsp.engine || "deepfilternet3";
     let pendingSuffix = "";
-    if (dsp.bypass_all) {
+    if (dsp.engine === "raw") {
+      activeEng = "raw";
+    } else if (dsp.bypass_all) {
       activeEng = "bypass";
     } else if (
       state.pendingMicEngine &&
@@ -194,8 +196,12 @@ function updateTelemetryUI(tel) {
     if (outDb) outDb.textContent = `${Number(mic.output_rms_db).toFixed(1)} dB`;
 
     const aiBadge = document.getElementById("mic-ai-badge");
-    if (aiBadge && mic.active_engine) {
-      aiBadge.textContent = `Activo: ${ENGINE_SHORT_LABEL[mic.active_engine] || mic.active_engine}`;
+    if (aiBadge) {
+      const wantRaw = state.snapshot?.mic_dsp?.engine === "raw";
+      const displayKey = wantRaw ? "raw" : mic.active_engine;
+      if (displayKey) {
+        aiBadge.textContent = `Activo: ${ENGINE_SHORT_LABEL[displayKey] || displayKey}`;
+      }
     }
 
     const gateBadge = document.getElementById("mic-gate-badge");
@@ -339,7 +345,7 @@ function bindGlobalEvents() {
   bindEqEvents();
   bindMicEvents(() => openEqForChannel("mic"), renderHeaderStatus);
   bindDevicesEvents(syncUIWithSnapshot);
-  bindSettingsEvents(switchTab, renderHeaderStatus);
+  bindSettingsEvents(switchTab, renderHeaderStatus, syncUIWithSnapshot);
   bindWizardEvents(syncUIWithSnapshot);
 }
 

@@ -51,9 +51,45 @@ class SavePresetRequest(BaseModel):
     activate: bool = True
 
 
+class FavoritePresetRequest(BaseModel):
+    is_favorite: bool | None = None
+
+
+class RenamePresetRequest(BaseModel):
+    name: str
+
+
+class ClonePresetRequest(BaseModel):
+    target_channel: str
+    name: str | None = None
+    activate: bool = False
+
+
+class ImportAutoEqRequest(BaseModel):
+    text: str
+    channel: str = "media"
+    channels: list[str] | None = None
+    name: str | None = None
+    save: bool = False
+    activate: bool = True
+
+
+class ImportBackupRequest(BaseModel):
+    backup: dict[str, Any]
+
+
 class MicTestRequest(BaseModel):
     action: str
     duration_sec: float = Field(10.0, ge=1.0, le=15.0)
+
+
+class SaveMicProfileRequest(BaseModel):
+    name: str
+    profile_id: str | None = None
+
+
+class RenameMicProfileRequest(BaseModel):
+    name: str
 
 
 class OpenUrlRequest(BaseModel):
@@ -64,6 +100,8 @@ ALLOWED_EXTERNAL_URLS = {
     "https://vb-audio.com/Cable/",
     "https://vb-audio.com/Cable/index.htm",
     "https://www.nvidia.com/en-us/geforce/broadcasting/broadcast-sdk/resources/",
+    "https://autoeq.app/",
+    "https://autoeq.app",
 }
 
 
@@ -170,6 +208,37 @@ def create_app(
         except (ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+    @app.post("/api/mic/profiles")
+    async def save_mic_profile(req: SaveMicProfileRequest) -> dict[str, Any]:
+        try:
+            res = service.save_mic_profile(req.name, req.profile_id)
+            await broadcast_json({"type": "state", "data": res["state"]})
+            return res
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/mic/profiles/{profile_id}/apply")
+    async def apply_mic_profile(profile_id: str) -> dict[str, Any]:
+        try:
+            return service.apply_mic_profile(profile_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+
+    @app.patch("/api/mic/profiles/{profile_id}")
+    async def rename_mic_profile(profile_id: str, req: RenameMicProfileRequest) -> dict[str, Any]:
+        try:
+            snap = service.rename_mic_profile(profile_id, req.name)
+            await broadcast_json({"type": "state", "data": snap})
+            return snap
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.delete("/api/mic/profiles/{profile_id}")
+    async def delete_mic_profile(profile_id: str) -> dict[str, Any]:
+        snap = service.delete_mic_profile(profile_id)
+        await broadcast_json({"type": "state", "data": snap})
+        return snap
+
     @app.post("/api/apps/route")
     async def route_app(req: AppRouteRequest) -> dict[str, Any]:
         try:
@@ -184,6 +253,72 @@ def create_app(
         res = service.save_preset(req.preset, activate=req.activate)
         await broadcast_json({"type": "state", "data": res["state"]})
         return res
+
+    @app.post("/api/presets/import-autoeq")
+    async def import_autoeq(req: ImportAutoEqRequest) -> dict[str, Any]:
+        try:
+            res = service.import_autoeq_preset(
+                req.text,
+                channel=req.channel,
+                name=req.name,
+                save=req.save,
+                activate=req.activate,
+                channels=req.channels,
+            )
+            if req.save and "state" in res:
+                await broadcast_json({"type": "state", "data": res["state"]})
+            return res
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/backup/export")
+    def export_backup() -> dict[str, Any]:
+        return service.export_backup()
+
+    @app.post("/api/backup/import")
+    async def import_backup(req: ImportBackupRequest) -> dict[str, Any]:
+        try:
+            res = service.import_backup(req.backup)
+            await broadcast_json({"type": "state", "data": res["state"]})
+            return res
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/presets/{preset_id}/favorite")
+    async def toggle_preset_favorite(preset_id: str, req: FavoritePresetRequest) -> dict[str, Any]:
+        try:
+            res = service.toggle_preset_favorite(preset_id, is_favorite=req.is_favorite)
+            await broadcast_json({"type": "state", "data": res["state"]})
+            return res
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+
+    @app.patch("/api/presets/{preset_id}")
+    async def rename_preset(preset_id: str, req: RenamePresetRequest) -> dict[str, Any]:
+        try:
+            res = service.rename_preset(preset_id, req.name)
+            await broadcast_json({"type": "state", "data": res["state"]})
+            return res
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/presets/{preset_id}/clone")
+    async def clone_preset(preset_id: str, req: ClonePresetRequest) -> dict[str, Any]:
+        try:
+            res = service.clone_preset(
+                preset_id,
+                req.target_channel,
+                name=req.name,
+                activate=req.activate,
+            )
+            await broadcast_json({"type": "state", "data": res["state"]})
+            return res
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/presets/{preset_id}/export-apo")
+    def export_preset_apo(preset_id: str, channel: str = "game") -> dict[str, str]:
+        return service.export_preset_apo(preset_id, channel=channel)
 
     @app.delete("/api/presets/{preset_id}")
     async def delete_preset(preset_id: str) -> dict[str, Any]:

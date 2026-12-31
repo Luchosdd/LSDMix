@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from datetime import datetime, timezone
 import json
 import os
 import threading
@@ -360,6 +361,9 @@ class ConfigStore:
             },
             "app_rules": dict(DEFAULT_APP_RULES),
             "custom_presets": custom_presets,
+            "preset_favorites": {},
+            "mic_profiles": [],
+            "active_mic_profile_id": None,
             "settings": {
                 "theme": "obsidian",
                 "onboarding_completed": False,
@@ -420,6 +424,13 @@ class ConfigStore:
             hk_cfg.setdefault("mic_mute_beep", True)
             if not isinstance(hk_cfg.get("bindings"), dict):
                 hk_cfg["bindings"] = {}
+
+            if not isinstance(loaded.get("preset_favorites"), dict):
+                loaded["preset_favorites"] = {}
+
+            if not isinstance(loaded.get("mic_profiles"), list):
+                loaded["mic_profiles"] = []
+            loaded.setdefault("active_mic_profile_id", None)
 
             # Clamp any legacy > 1.0 mixer volumes back to unity (0..1.0)
             mx = loaded.get("mixer", {})
@@ -550,54 +561,354 @@ class ConfigStore:
             self.save()
         return changed
 
+    def is_catalog_preset(self, preset_id: str) -> bool:
+        """Return True if `preset_id` belongs to the built-in factory catalog."""
+        return any(p.get("id") == preset_id for p in self.catalog_presets)
+
+    def _project_preset(self, preset: dict[str, Any], is_custom: bool) -> dict[str, Any]:
+        p = copy.deepcopy(preset)
+        pid = str(p.get("id") or "")
+        fav_map = self.state.get("preset_favorites") or {}
+        if pid in fav_map:
+            p["is_favorite"] = bool(fav_map[pid])
+        else:
+            p["is_favorite"] = bool(p.get("is_favorite", False))
+        p["is_custom"] = bool(is_custom)
+        p["is_factory"] = not bool(is_custom)
+        return p
+
     def get_all_presets(self) -> list[dict[str, Any]]:
-        """Return custom/favorite presets first, followed by remaining catalog presets."""
+        """Return catalog and custom presets with favorite overrides applied without mutating catalog."""
         by_id: dict[str, dict[str, Any]] = {}
         for p in self.catalog_presets:
-            by_id[p["id"]] = p
+            pid = p.get("id")
+            if pid:
+                by_id[pid] = self._project_preset(p, is_custom=False)
         for p in self.state.get("custom_presets", []):
-            by_id[p["id"]] = p
+            pid = p.get("id")
+            if pid:
+                by_id[pid] = self._project_preset(p, is_custom=True)
         return list(by_id.values())
 
     def get_preset_by_id(self, preset_id: str, channel: str = "game") -> dict[str, Any]:
         for p in self.state.get("custom_presets", []):
             if p.get("id") == preset_id:
-                return p
+                return self._project_preset(p, is_custom=True)
         for p in self.catalog_presets:
             if p.get("id") == preset_id:
-                return p
-        return _flat_preset(channel)
+                return self._project_preset(p, is_custom=False)
+        return self._project_preset(_flat_preset(channel), is_custom=False)
+
+    def _normalize_editable_preset(self, preset: dict[str, Any]) -> dict[str, Any]:
+        p = copy.deepcopy(preset)
+        p["name"] = str(p.get("name") or "Sin nombre").strip() or "Sin nombre"
+        eq_on = bool(p.get("eq_enabled", True))
+        if "global_enabled" in p:
+            p["global_enabled"] = bool(p["global_enabled"])
+        else:
+            p["global_enabled"] = eq_on
+        p["eq_enabled"] = eq_on
+        p["preamp_db"] = round(max(-12.0, min(12.0, float(p.get("preamp_db", 0.0)))), 1)
+        enh = p.get("audio_enhancements") or {}
+        p["audio_enhancements"] = {
+            "bass_boost_db": round(max(-6.0, min(12.0, float(enh.get("bass_boost_db", 0.0)))), 1),
+            "treble_boost_db": round(max(-6.0, min(12.0, float(enh.get("treble_boost_db", 0.0)))), 1),
+            "voice_clarity": round(max(-6.0, min(12.0, float(enh.get("voice_clarity", 0.0)))), 1),
+        }
+        default_freqs = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+        raw_bands = list(p.get("bands") or [])[:10]
+        norm_bands: list[dict[str, Any]] = []
+        valid_types = {"peaking", "low_shelf", "high_shelf", "low_pass", "high_pass", "notch"}
+        for idx in range(10):
+            src = raw_bands[idx] if idx < len(raw_bands) else {}
+            btype = str(src.get("type", "peaking"))
+            if btype not in valid_types:
+                btype = "peaking"
+            norm_bands.append(
+                {
+                    "band": idx + 1,
+                    "enabled": bool(src.get("enabled", True)),
+                    "type": btype,
+                    "frequency_hz": round(max(20.0, min(20000.0, float(src.get("frequency_hz", default_freqs[idx])))), 1),
+                    "gain_db": round(max(-15.0, min(15.0, float(src.get("gain_db", 0.0)))), 2),
+                    "q": round(max(0.1, min(12.0, float(src.get("q", 0.7071)))), 3),
+                }
+            )
+        p["bands"] = norm_bands
+        return p
 
     def upsert_preset(self, preset: dict[str, Any]) -> dict[str, Any]:
-        """Save or update a preset in custom_presets and return it."""
-        p = copy.deepcopy(preset)
-        if not p.get("id"):
-            p["id"] = f"custom-{uuid.uuid4().hex[:10]}"
-        p["is_custom"] = True
-        p.setdefault("is_favorite", True)
-        p.setdefault("global_enabled", True)
-        p.setdefault("eq_enabled", True)
-        p.setdefault("preamp_db", 0.0)
-        p.setdefault(
-            "audio_enhancements",
-            {"bass_boost_db": 0.0, "treble_boost_db": 0.0, "voice_clarity": 0.0},
-        )
-
+        """Save or update a custom preset in custom_presets without overwriting factory catalog items."""
+        p = self._normalize_editable_preset(preset)
         customs = self.state.setdefault("custom_presets", [])
+        custom_ids = {c.get("id") for c in customs}
+        raw_id = str(p.get("id") or "").strip()
+
+        # Protect factory catalog presets: if ID belongs to catalog and isn't already a legacy custom entry, fork new ID
+        if not raw_id or (self.is_catalog_preset(raw_id) and raw_id not in custom_ids):
+            p["id"] = f"custom-{uuid.uuid4().hex[:10]}"
+            p["is_favorite"] = bool(preset.get("is_favorite", True))
+        else:
+            p["id"] = raw_id
+            if "is_favorite" in preset:
+                p["is_favorite"] = bool(preset["is_favorite"])
+            else:
+                p.setdefault("is_favorite", True)
+
+        p["is_custom"] = True
+        p["is_factory"] = False
+
         for idx, existing in enumerate(customs):
             if existing.get("id") == p["id"]:
                 customs[idx] = p
                 self.save()
-                return p
+                return self._project_preset(p, is_custom=True)
         customs.insert(0, p)
         self.save()
-        return p
+        return self._project_preset(p, is_custom=True)
+
+    def toggle_preset_favorite(self, preset_id: str, is_favorite: bool | None = None) -> bool:
+        fav_map = self.state.setdefault("preset_favorites", {})
+        cur = self.get_preset_by_id(preset_id)
+        if not cur or cur.get("id") != preset_id:
+            raise ValueError(f"Preset no encontrado: {preset_id}")
+        new_val = (not bool(cur.get("is_favorite", False))) if is_favorite is None else bool(is_favorite)
+        fav_map[preset_id] = new_val
+        self.save()
+        return new_val
+
+    def rename_preset(self, preset_id: str, new_name: str) -> dict[str, Any]:
+        clean = str(new_name or "").strip()
+        if not clean:
+            raise ValueError("El nombre del perfil no puede estar vacío.")
+        customs = self.state.setdefault("custom_presets", [])
+        for existing in customs:
+            if existing.get("id") == preset_id:
+                existing["name"] = clean
+                self.save()
+                return self._project_preset(existing, is_custom=True)
+        raise ValueError("Solo se pueden renombrar perfiles personalizados.")
+
+    def clone_preset(
+        self,
+        preset_id: str,
+        target_channel: str,
+        new_name: str | None = None,
+    ) -> dict[str, Any]:
+        if target_channel not in CHANNELS:
+            raise ValueError(f"Canal no válido: {target_channel}")
+        src = self.get_preset_by_id(preset_id, target_channel)
+        if src.get("id") != preset_id:
+            raise ValueError(f"Preset no encontrado: {preset_id}")
+        copy_p = copy.deepcopy(src)
+        copy_p["id"] = ""
+        copy_p["channel"] = target_channel
+        copy_p["name"] = (new_name or f"{src.get('name', 'Perfil')} (Copia)").strip() or "Perfil (Copia)"
+        copy_p["is_favorite"] = True
+        return self.upsert_preset(copy_p)
 
     def delete_preset(self, preset_id: str) -> bool:
         customs = self.state.setdefault("custom_presets", [])
         before = len(customs)
         self.state["custom_presets"] = [p for p in customs if p.get("id") != preset_id]
         if len(self.state["custom_presets"]) != before:
+            self.state.setdefault("preset_favorites", {}).pop(preset_id, None)
             self.save()
             return True
         return False
+
+    def export_backup(self) -> dict[str, Any]:
+        """Return a portable configuration snapshot excluding machine-specific hardware bindings."""
+        st = self.state.get("settings", {})
+        portable_settings_keys = (
+            "theme",
+            "simple_mode",
+            "auto_route_apps",
+            "restore_routes_on_exit",
+            "auto_fallback",
+            "auto_check_updates",
+            "start_minimized",
+        )
+        mx = self.state.get("mixer", {})
+        channels_out: dict[str, dict[str, Any]] = {}
+        for ch in CHANNELS:
+            ch_cfg = (mx.get("channels") or {}).get(ch) or {}
+            channels_out[ch] = {
+                "volume": float(ch_cfg.get("volume", 1.0)),
+                "muted": bool(ch_cfg.get("muted", False)),
+                "active_preset_id": ch_cfg.get("active_preset_id"),
+            }
+        return {
+            "lsdmix_backup_version": 1,
+            "app_version": __version__,
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "custom_presets": copy.deepcopy(self.state.get("custom_presets", [])),
+            "preset_favorites": copy.deepcopy(self.state.get("preset_favorites", {})),
+            "mic_profiles": copy.deepcopy(self.state.get("mic_profiles", [])),
+            "active_mic_profile_id": self.state.get("active_mic_profile_id"),
+            "mic_dsp": copy.deepcopy(self.state.get("mic_dsp", {})),
+            "app_rules": copy.deepcopy(self.state.get("app_rules", {})),
+            "hotkeys": copy.deepcopy(self.state.get("hotkeys", {})),
+            "settings": {k: st[k] for k in portable_settings_keys if k in st},
+            "mixer": {
+                "master_volume": float(mx.get("master_volume", 1.0)),
+                "chatmix_balance": float(mx.get("chatmix_balance", 0.0)),
+                "channels": channels_out,
+            },
+        }
+
+    def import_backup(self, payload: dict[str, Any]) -> dict[str, int]:
+        """Restore portable configuration from a backup JSON without overwriting device bindings."""
+        if not isinstance(payload, dict):
+            raise ValueError("El archivo no es un backup válido de LSDMix.")
+        known_keys = {
+            "lsdmix_backup_version",
+            "custom_presets",
+            "preset_favorites",
+            "mic_profiles",
+            "mic_dsp",
+            "app_rules",
+            "hotkeys",
+            "settings",
+            "mixer",
+        }
+        if not any(k in payload for k in known_keys):
+            raise ValueError("El archivo no contiene datos reconocibles de LSDMix.")
+
+        if isinstance(payload.get("custom_presets"), list):
+            restored_presets: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            for raw_p in payload["custom_presets"]:
+                if not isinstance(raw_p, dict):
+                    continue
+                ch = str(raw_p.get("channel") or "game")
+                if ch not in CHANNELS:
+                    continue
+                norm = self._normalize_editable_preset(raw_p)
+                pid = str(raw_p.get("id") or "").strip() or f"custom-{uuid.uuid4().hex[:10]}"
+                if pid in seen_ids:
+                    continue
+                seen_ids.add(pid)
+                norm["id"] = pid
+                norm["channel"] = ch
+                norm["is_custom"] = True
+                norm["is_factory"] = False
+                norm["is_favorite"] = bool(raw_p.get("is_favorite", False))
+                restored_presets.append(norm)
+            self.state["custom_presets"] = restored_presets
+
+        if isinstance(payload.get("preset_favorites"), dict):
+            self.state["preset_favorites"] = {
+                str(k): bool(v) for k, v in payload["preset_favorites"].items() if k
+            }
+
+        if isinstance(payload.get("mic_profiles"), list):
+            restored_mics: list[dict[str, Any]] = []
+            seen_mic_ids: set[str] = set()
+            for mp in payload["mic_profiles"]:
+                if not isinstance(mp, dict):
+                    continue
+                mid = str(mp.get("id") or "").strip() or f"micp-{uuid.uuid4().hex[:8]}"
+                name = str(mp.get("name") or "").strip()[:48]
+                settings_obj = mp.get("settings")
+                if not name or not isinstance(settings_obj, dict) or mid in seen_mic_ids:
+                    continue
+                seen_mic_ids.add(mid)
+                restored_mics.append({
+                    "id": mid,
+                    "name": name,
+                    "settings": copy.deepcopy(settings_obj),
+                })
+            self.state["mic_profiles"] = restored_mics
+            act_mp = payload.get("active_mic_profile_id")
+            self.state["active_mic_profile_id"] = act_mp if act_mp in seen_mic_ids else None
+
+        if isinstance(payload.get("mic_dsp"), dict):
+            src_md = payload["mic_dsp"]
+            dst_md = self.state.setdefault("mic_dsp", {})
+            valid_engines = {"rnnoise", "deepfilternet3", "dpdfnet", "nvidia_maxine", "none", "raw"}
+            if "engine" in src_md and str(src_md["engine"]) in valid_engines:
+                dst_md["engine"] = str(src_md["engine"])
+                dst_md["ai_denoise_enabled"] = dst_md["engine"] not in ("none", "raw")
+            for k in ("nvidia_mode", "enabled", "bypass_all", "gate_enabled", "silero_vad_enabled", "compressor_enabled", "sidetone_enabled"):
+                if k in src_md:
+                    dst_md[k] = bool(src_md[k]) if k != "nvidia_mode" else str(src_md[k])
+            if "ai_strength" in src_md:
+                dst_md["ai_strength"] = max(0.0, min(1.0, float(src_md["ai_strength"])))
+            if "post_filter_beta" in src_md:
+                dst_md["post_filter_beta"] = max(0.0, min(0.05, float(src_md["post_filter_beta"])))
+            if "vad_sensitivity" in src_md:
+                dst_md["vad_sensitivity"] = max(0.05, min(0.95, float(src_md["vad_sensitivity"])))
+            if "gate_threshold_db" in src_md:
+                dst_md["gate_threshold_db"] = max(-80.0, min(-10.0, float(src_md["gate_threshold_db"])))
+            if "gain_db" in src_md:
+                dst_md["gain_db"] = max(-12.0, min(18.0, float(src_md["gain_db"])))
+            if "sidetone_volume" in src_md:
+                dst_md["sidetone_volume"] = max(0.0, min(1.0, float(src_md["sidetone_volume"])))
+
+        if isinstance(payload.get("app_rules"), dict):
+            self.state["app_rules"] = {
+                str(exe).strip().lower(): str(ch)
+                for exe, ch in payload["app_rules"].items()
+                if str(exe).strip() and str(ch) in OUTPUT_CHANNELS
+            }
+
+        if isinstance(payload.get("hotkeys"), dict):
+            src_hk = payload["hotkeys"]
+            dst_hk = self.state.setdefault(
+                "hotkeys", {"enabled": False, "volume_step": 5, "mic_mute_beep": True, "bindings": {}}
+            )
+            if "enabled" in src_hk:
+                dst_hk["enabled"] = bool(src_hk["enabled"])
+            if "volume_step" in src_hk:
+                dst_hk["volume_step"] = max(1, min(25, int(src_hk["volume_step"])))
+            if "mic_mute_beep" in src_hk:
+                dst_hk["mic_mute_beep"] = bool(src_hk["mic_mute_beep"])
+            if isinstance(src_hk.get("bindings"), dict):
+                dst_hk["bindings"] = {
+                    str(k): str(v) for k, v in src_hk["bindings"].items() if str(k).strip() and str(v).strip()
+                }
+
+        if isinstance(payload.get("settings"), dict):
+            portable_settings_keys = {
+                "theme",
+                "simple_mode",
+                "auto_route_apps",
+                "restore_routes_on_exit",
+                "auto_fallback",
+                "auto_check_updates",
+                "start_minimized",
+            }
+            dst_st = self.state.setdefault("settings", {})
+            for k, v in payload["settings"].items():
+                if k in portable_settings_keys:
+                    dst_st[k] = str(v) if k == "theme" else bool(v)
+
+        if isinstance(payload.get("mixer"), dict):
+            src_mx = payload["mixer"]
+            dst_mx = self.state.setdefault("mixer", {})
+            if isinstance(src_mx.get("master_volume"), (int, float)):
+                dst_mx["master_volume"] = max(0.0, min(1.0, float(src_mx["master_volume"])))
+            if isinstance(src_mx.get("chatmix_balance"), (int, float)):
+                dst_mx["chatmix_balance"] = max(-1.0, min(1.0, float(src_mx["chatmix_balance"])))
+            valid_preset_ids = {p.get("id") for p in self.get_all_presets() if p.get("id")}
+            dst_chs = dst_mx.setdefault("channels", {})
+            for ch in CHANNELS:
+                src_ch = (src_mx.get("channels") or {}).get(ch)
+                if not isinstance(src_ch, dict):
+                    continue
+                dst_ch = dst_chs.setdefault(ch, {"volume": 1.0, "muted": False, "active_preset_id": f"builtin-flat-{ch}"})
+                if isinstance(src_ch.get("volume"), (int, float)):
+                    dst_ch["volume"] = max(0.0, min(1.0, float(src_ch["volume"])))
+                if "muted" in src_ch:
+                    dst_ch["muted"] = bool(src_ch["muted"])
+                pid = src_ch.get("active_preset_id")
+                if pid and pid in valid_preset_ids:
+                    dst_ch["active_preset_id"] = str(pid)
+
+        self.save()
+        return {
+            "custom_presets": len(self.state.get("custom_presets", [])),
+            "mic_profiles": len(self.state.get("mic_profiles", [])),
+            "app_rules": len(self.state.get("app_rules", {})),
+        }

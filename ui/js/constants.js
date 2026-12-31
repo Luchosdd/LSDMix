@@ -24,6 +24,7 @@ export const ENGINE_ICONS = {
   dpdfnet: `<svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg>`,
   nvidia_maxine: `<svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
   none: `<svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>`,
+  raw: `<svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>`,
 };
 
 export const SVG_SPEC_CPU = `<svg class="svg-icon" style="width:12px;height:12px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/></svg>`;
@@ -83,19 +84,31 @@ export const ENGINE_CATALOG = [
   },
   {
     id: "none",
-    name: "Desactivado",
-    tier: "Sin IA",
-    shortSub: "Solo EQ de Voz y Noise Gate",
+    name: "Sin IA",
+    tier: "Solo EQ + Gate",
+    shortSub: "Sin IA · Mantiene EQ y Noise Gate",
     title: "Cancelación por IA Desactivada",
     cpu: "CPU 0%",
     vram: "VRAM 0 MB",
     latency: "0 ms",
-    desc: "Solo Ecualizador de 10 bandas y Noise Gate. Ideal para cuartos silenciosos o micrófonos dinámicos.",
+    desc: "Desactiva solo el modelo de IA pero mantiene activos el Ecualizador de 10 bandas, Noise Gate, Silero VAD y Boost. Ideal para cuartos silenciosos.",
+  },
+  {
+    id: "raw",
+    name: "Crudo",
+    tier: "Sin filtros",
+    shortSub: "Micrófono puro sin IA, EQ ni Gate",
+    title: "Micrófono Crudo — Sin Procesamiento",
+    cpu: "CPU 0%",
+    vram: "VRAM 0 MB",
+    latency: "0 ms",
+    desc: "Desactiva por completo la cadena DSP (IA, Noise Gate, Silero VAD, Boost, Nivelador y Ecualizador de Voz). Tu micrófono se escucha tal cual entra a Windows y libera toda la RAM/VRAM.",
   },
 ];
 
 export const ENGINE_SHORT_LABEL = {
   none: "IA OFF",
+  raw: "Crudo",
   rnnoise: "RNNoise",
   deepfilternet3: "DeepFilterNet 3",
   dpdfnet: "DPDFNet 48k",
@@ -224,6 +237,7 @@ export const HOTKEY_GROUPS = [
       { id: "mic_vol_up", label: "Subir volumen" },
       { id: "mic_vol_down", label: "Bajar volumen" },
       { id: "mic_mute", label: "Silenciar mic" },
+      { id: "mic_toggle_raw", label: "Alternar Mic Crudo / IA" },
     ],
   },
   {
@@ -233,7 +247,8 @@ export const HOTKEY_GROUPS = [
       { id: "chatmix_game", label: "ChatMix → Juego" },
       { id: "chatmix_chat", label: "ChatMix → Chat" },
       { id: "chatmix_center", label: "Centrar ChatMix (50/50)" },
-      { id: "preset_game_cycle", label: "Alternar perfil Juego" },
+      { id: "preset_game_cycle", label: "Siguiente EQ favorito (Juego)" },
+      { id: "preset_mic_profile_cycle", label: "Siguiente perfil de Micrófono" },
     ],
   },
 ];

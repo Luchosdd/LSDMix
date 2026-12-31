@@ -86,79 +86,142 @@
               <span class="bus-mode-badge" id="eq-bus-badge">Bus Virtual Activo</span>
             </div>
 
+            <div class="eq-filter-pills" id="eq-filter-pills" role="tablist" aria-label="Filtrar perfiles">
+              <button class="eq-filter-pill active" data-filter="all" type="button">Todos</button>
+              <button class="eq-filter-pill" data-filter="custom" type="button">Míos</button>
+              <button class="eq-filter-pill" data-filter="favorites" type="button">★ Favs</button>
+            </div>
+
+            <div class="eq-use-tags" id="eq-use-tags" role="group" aria-label="Filtrar por uso">
+              <button class="eq-use-tag" data-use="gaming" type="button" title="Perfiles para juegos competitivos e inmersivos">Gaming</button>
+              <button class="eq-use-tag" data-use="movies" type="button" title="Perfiles para películas, series y diálogos">Películas</button>
+              <button class="eq-use-tag" data-use="music" type="button" title="Perfiles para géneros musicales">Música</button>
+              <button class="eq-use-tag" data-use="voice" type="button" title="Perfiles para voz, chat, podcast y micrófono">Voz</button>
+            </div>
+
             <div class="preset-search-box">
               <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <input type="text" id="eq-preset-search" placeholder="Buscar perfil (ej. Predeterminado, Compe, Music)..." />
+              <input type="text" id="eq-preset-search" placeholder="Buscar perfil..." />
             </div>
 
             <div class="preset-list" id="eq-preset-list"></div>
 
-            <div class="sidebar-actions">
-              <button class="btn-primary btn-with-icon btn-center" id="btn-eq-save">
-                <svg class="svg-icon" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-                Guardar cambios
-              </button>
-              <button class="btn-secondary btn-with-icon btn-center" id="btn-eq-save-as">
+            <div class="sidebar-actions-row">
+              <button class="btn-secondary btn-sm btn-with-icon btn-center" id="btn-eq-new" type="button" title="Crear un nuevo perfil vacío en este canal">
                 <svg class="svg-icon" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                Guardar como nuevo
+                Nuevo
               </button>
-              <button class="btn-danger btn-with-icon btn-center hidden" id="btn-eq-delete">
-                <svg class="svg-icon" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
-                Eliminar
+              <button class="btn-primary btn-sm btn-with-icon btn-center" id="btn-eq-import-autoeq" type="button" title="Importar curva exacta de tus auriculares desde AutoEq.app o archivo EqualizerAPO">
+                <svg class="svg-icon" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                AutoEq
               </button>
             </div>
           </aside>
 
           <div class="eq-main">
             <div class="eq-toolbar">
-              <div class="eq-title-group">
-                <input type="text" id="eq-preset-name" class="preset-name-input" value="Compe" />
-                <label class="eq-switch-wrap">
-                  <span class="switch">
-                    <input type="checkbox" id="eq-enabled-toggle" checked />
-                    <span class="slider"></span>
-                  </span>
-                  <span>EQ Activo</span>
-                </label>
+              <div class="eq-toolbar-top">
+                <div class="eq-title-group">
+                  <span class="eq-preset-title-text" id="eq-preset-title-text">Flat</span>
+                  <button class="icon-btn icon-btn-xs hidden" id="btn-eq-rename" type="button" title="Renombrar perfil">
+                    <svg class="svg-icon" style="width:12px;height:12px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                  </button>
+                  <span class="preset-tag" id="eq-preset-origin-badge">Fábrica</span>
+                  <span class="eq-dirty-pill hidden" id="eq-dirty-badge">Sin guardar</span>
+                </div>
+
+                <div class="eq-toolbar-actions">
+                  <button class="btn-ghost btn-xs hidden" id="btn-eq-discard" type="button" title="Descartar cambios sin guardar y volver al original">Descartar</button>
+                  <button class="btn-primary btn-xs btn-with-icon" id="btn-eq-save" type="button">
+                    <svg class="svg-icon" style="width:12px;height:12px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                    <span id="btn-eq-save-label">Guardar</span>
+                  </button>
+                  <button class="btn-secondary btn-xs btn-with-icon" id="btn-eq-clone" type="button" title="Duplicar o copiar este perfil a otro canal">
+                    <svg class="svg-icon" style="width:12px;height:12px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                    Copiar
+                  </button>
+                  <button class="btn-secondary btn-xs btn-with-icon" id="btn-eq-export" type="button" title="Copiar este perfil en formato EqualizerAPO (.txt) para compartirlo">
+                    <svg class="svg-icon" style="width:12px;height:12px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                    APO
+                  </button>
+                  <button class="btn-danger btn-xs icon-only-btn hidden" id="btn-eq-delete" type="button" title="Eliminar perfil personalizado">
+                    <svg class="svg-icon" style="width:12px;height:12px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+                  </button>
+                </div>
               </div>
-              <div class="eq-preamp-control">
-                <span>Preamp</span>
-                <input type="range" id="eq-preamp-slider" min="-12" max="12" step="0.5" value="0" />
-                <span class="mono-val val-pill" id="eq-preamp-val">0.0 dB</span>
+
+              <div class="eq-toolbar-controls">
+                <div class="eq-ctrl-left">
+                  <label class="eq-switch-wrap compact">
+                    <span class="switch">
+                      <input type="checkbox" id="eq-enabled-toggle" checked />
+                      <span class="slider"></span>
+                    </span>
+                    <span class="label-with-tip">EQ Activo <span class="info-tip" tabindex="0" data-tip="Bypass real: al apagarlo se desactivan las 10 bandas, los ajustes rápidos (Bass/Clarity/Treble) y el Preamp para comparar el audio original sin ecualizar.">i</span></span>
+                  </label>
+
+                  <button class="eq-ab-btn" id="btn-eq-ab" type="button" title="Alternar entre el perfil guardado original (A) y tu edición actual (B)">
+                    <span class="ab-tag">B</span>
+                    <span class="ab-label">Editado</span>
+                  </button>
+
+                  <div class="eq-preamp-control">
+                    <span class="label-with-tip">Preamp <span class="info-tip" tabindex="0" data-tip="Ajusta el volumen general antes del EQ. Si subís frecuencias (ej. +6 dB), conviene bajar el Preamp a -6 dB para evitar que el limitador comprima tu sonido.">i</span></span>
+                    <input type="range" id="eq-preamp-slider" min="-12" max="12" step="0.5" value="0" />
+                    <span class="mono-val val-pill" id="eq-preamp-val">0.0 dB</span>
+                    <span class="eq-peak-badge mono-val" id="eq-peak-badge">Pico: 0.0 dB</span>
+                    <button class="btn-ghost btn-xs eq-auto-preamp-btn" id="btn-eq-auto-preamp" type="button" title="Ajustar automáticamente el Preamp para compensar el pico máximo de la curva y evitar distorsión/compresión">Auto</button>
+                  </div>
+                </div>
+
+                <div class="eq-ctrl-right">
+                  <button class="icon-btn icon-btn-xs" id="btn-eq-undo" type="button" title="Deshacer (Ctrl+Z)" disabled>↶</button>
+                  <button class="icon-btn icon-btn-xs" id="btn-eq-redo" type="button" title="Rehacer (Ctrl+Y)" disabled>↷</button>
+                  <button class="btn-ghost btn-xs" id="btn-eq-sort" type="button" title="Reordenar las 10 bandas de graves a agudos">Ordenar Hz</button>
+                  <button class="btn-ghost btn-xs" id="btn-eq-flat" type="button" title="Dejar todas las bandas y ajustes en 0 dB">Flat</button>
+                </div>
               </div>
-              <button class="btn-ghost btn-sm btn-with-icon" id="btn-eq-flat">
-                <svg class="svg-icon" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
-                Reset a Flat
-              </button>
             </div>
 
-            <div class="eq-canvas-card">
+            <div class="eq-canvas-card" id="eq-canvas-card">
               <canvas id="eq-canvas"></canvas>
-              <div class="canvas-hint">Arrastrá los nodos para mover Frecuencia / Ganancia · Rueda del mouse sobre un nodo para ajustar factor Q</div>
+              <div class="eq-bypass-overlay hidden" id="eq-bypass-overlay">EQ desactivado — escuchando audio original sin ecualizar</div>
+              <div class="canvas-hint">Arrastrá nodos para mover Frecuencia / Ganancia · Doble clic resetea 0 dB · Clic derecho activa/apaga banda · Rueda sobre nodo ajusta Q · Ctrl+Z deshace</div>
             </div>
 
-            <!-- Quick enhancement knobs (shown on game/media/aux) -->
-            <div class="enhancements-row" id="eq-enhancements-row">
-              <div class="knob-card">
-                <div class="knob-head">
-                  <span>Bass Boost <small>120 Hz</small></span>
-                  <span class="mono-val val-pill" id="enh-bass-val">0.0 dB</span>
-                </div>
-                <input type="range" id="enh-bass" min="-6" max="12" step="0.5" value="0" />
+            <!-- Collapsible Quick Tone Card (shown on game/media/aux) -->
+            <div class="enhancements-card" id="eq-enhancements-section">
+              <div class="enhancements-head">
+                <button class="enh-collapse-btn" id="btn-enh-collapse" type="button" aria-expanded="true">
+                  <span class="enh-chevron" id="enh-chevron">▾</span>
+                  <strong>Ajuste Rápido</strong>
+                  <span class="preset-tag">Principiante</span>
+                  <span class="info-tip" tabindex="0" data-tip="Tres controles sencillos que se suman a tu curva sin necesidad de mover las 10 bandas. Doble clic en cualquier control para volverlo a 0 dB.">i</span>
+                </button>
+                <button class="btn-ghost btn-xs" id="btn-enh-reset" type="button">Resetear</button>
               </div>
-              <div class="knob-card">
-                <div class="knob-head">
-                  <span>Voice Clarity <small>2.5 kHz</small></span>
-                  <span class="mono-val val-pill" id="enh-clarity-val">0.0 dB</span>
+              <div class="enhancements-row" id="eq-enh-body">
+                <div class="knob-card">
+                  <div class="knob-head">
+                    <span class="label-with-tip">Bass Boost <small>120 Hz</small> <span class="info-tip" tabindex="0" data-tip="Refuerza o atenúa los graves profundos (explosiones, bombo, cuerpo). Se aplica como filtro Low Shelf en 120 Hz.">i</span></span>
+                    <span class="mono-val val-pill" id="enh-bass-val">0.0 dB</span>
+                  </div>
+                  <input type="range" id="enh-bass" min="-6" max="12" step="0.5" value="0" />
                 </div>
-                <input type="range" id="enh-clarity" min="-6" max="12" step="0.5" value="0" />
-              </div>
-              <div class="knob-card">
-                <div class="knob-head">
-                  <span>Treble Boost <small>6 kHz</small></span>
-                  <span class="mono-val val-pill" id="enh-treble-val">0.0 dB</span>
+                <div class="knob-card">
+                  <div class="knob-head">
+                    <span class="label-with-tip">Voice Clarity <small>2.5 kHz</small> <span class="info-tip" tabindex="0" data-tip="Resalta diálogos, voces en películas/videos y pasos en juegos competitivos. Se aplica como filtro Peaking en 2.5 kHz.">i</span></span>
+                    <span class="mono-val val-pill" id="enh-clarity-val">0.0 dB</span>
+                  </div>
+                  <input type="range" id="enh-clarity" min="-6" max="12" step="0.5" value="0" />
                 </div>
-                <input type="range" id="enh-treble" min="-6" max="12" step="0.5" value="0" />
+                <div class="knob-card">
+                  <div class="knob-head">
+                    <span class="label-with-tip">Treble Boost <small>6 kHz</small> <span class="info-tip" tabindex="0" data-tip="Aporta brillo, aire y detalle en platillos o sonidos agudos. Bajalo si los agudos te resultan molestos o fatigantes.">i</span></span>
+                    <span class="mono-val val-pill" id="enh-treble-val">0.0 dB</span>
+                  </div>
+                  <input type="range" id="enh-treble" min="-6" max="12" step="0.5" value="0" />
+                </div>
               </div>
             </div>
 
@@ -177,7 +240,7 @@
                   </label>
                 </div>
                 <div class="field">
-                  <label>Tipo de filtro</label>
+                  <label class="label-with-tip">Tipo de filtro <span class="info-tip" tabindex="0" data-tip="Peaking: sube o baja alrededor de una frecuencia. Low/High Shelf: afecta todo debajo o arriba de la frecuencia. High/Low Pass: corta extremos. Notch: elimina un silbido muy puntual.">i</span></label>
                   <select id="band-type">
                     <option value="peaking">Peaking EQ</option>
                     <option value="low_shelf">Low Shelf</option>
@@ -187,17 +250,26 @@
                     <option value="notch">Notch</option>
                   </select>
                 </div>
-                <div class="field">
-                  <label>Frecuencia (Hz)</label>
-                  <input type="number" id="band-freq" min="20" max="20000" step="1" value="1000" />
+                <div class="field band-slider-field">
+                  <label class="label-with-tip">Frecuencia (Hz) <span class="info-tip" tabindex="0" data-tip="Punto central del filtro en el espectro audible (20 Hz sub-graves a 20.000 Hz agudos máximos).">i</span></label>
+                  <div class="band-dual-input">
+                    <input type="range" id="band-freq-slider" min="0" max="1000" step="1" value="566" />
+                    <input type="number" id="band-freq" min="20" max="20000" step="1" value="1000" />
+                  </div>
                 </div>
-                <div class="field">
-                  <label>Ganancia (dB)</label>
-                  <input type="number" id="band-gain" min="-15" max="15" step="0.5" value="0" />
+                <div class="field band-slider-field">
+                  <label class="label-with-tip">Ganancia (dB) <span class="info-tip" tabindex="0" data-tip="Cuánto se refuerza (positivo) o recorta (negativo) esa zona. No aplica a filtros de corte (High Pass, Low Pass, Notch).">i</span></label>
+                  <div class="band-dual-input">
+                    <input type="range" id="band-gain-slider" min="-15" max="15" step="0.5" value="0" />
+                    <input type="number" id="band-gain" min="-15" max="15" step="0.5" value="0" />
+                  </div>
                 </div>
-                <div class="field">
-                  <label>Factor Q</label>
-                  <input type="number" id="band-q" min="0.1" max="12" step="0.05" value="0.71" />
+                <div class="field band-slider-field">
+                  <label class="label-with-tip">Factor Q <span class="info-tip" tabindex="0" data-tip="Ancho de la campana: un Q bajo (0.4–0.8) afecta una zona amplia y musical; un Q alto (2.5–8) es quirúrgico para corregir picos puntuales.">i</span></label>
+                  <div class="band-dual-input">
+                    <input type="range" id="band-q-slider" min="0.1" max="12" step="0.05" value="0.71" />
+                    <input type="number" id="band-q" min="0.1" max="12" step="0.05" value="0.71" />
+                  </div>
                 </div>
               </div>
             </div>
@@ -205,8 +277,31 @@
         </div>
       </section>
 
-      <!-- TAB 3: MICRÓFONO (Studio Redesign: Monitor + Multi-Engine AI + Gate/VAD + Gain + Voice EQ) -->
+      <!-- TAB 3: MICRÓFONO (Profiles Bar + Monitor + 3x2 AI/Raw Grid + Gate/VAD + Gain + Voice EQ) -->
       <section class="tab-panel" id="panel-mic">
+        <!-- Top Full-Width Mic Profiles Bar -->
+        <div class="card mic-profiles-bar">
+          <div class="mic-profiles-left">
+            <div class="card-title-with-icon">
+              <span class="title-icon amber">
+                <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+              </span>
+              <h3 style="margin:0;font-size:13.5px;white-space:nowrap;">Perfiles de Micrófono</h3>
+              <span class="info-tip" tabindex="0" data-tip="Guardá combinaciones completas (motor IA, modo RTX, intensidad, Noise Gate, Silero VAD, nivelador, boost y EQ de voz) y cambiá entre ellas en 1 clic. El monitoreo en auriculares y el mute no se pisan al cambiar de perfil.">i</span>
+              <span class="mic-profile-dirty-badge hidden" id="mic-profile-dirty">Modificado</span>
+            </div>
+            <div class="mic-profiles-pills" id="mic-profiles-pills">
+              <span class="mic-profiles-empty">Sin perfiles guardados</span>
+            </div>
+          </div>
+          <div class="mic-prof-actions">
+            <button class="btn-primary btn-xs hidden" id="btn-mic-prof-update" title="Guardar los cambios actuales sobre el perfil activo">Guardar cambios</button>
+            <button class="btn-secondary btn-xs" id="btn-mic-prof-new">+ Nuevo perfil</button>
+            <button class="btn-ghost btn-xs hidden" id="btn-mic-prof-rename">Renombrar</button>
+            <button class="btn-ghost btn-xs hidden" id="btn-mic-prof-delete">Eliminar</button>
+          </div>
+        </div>
+
         <div class="mic-layout">
           <div class="mic-dsp-column">
             <!-- Studio Voice Monitor + Unified Action Dock + 10s Mic Test -->
@@ -279,10 +374,11 @@
                     <p class="card-desc">Los motores inactivos quedan descargados (<strong>0 MB RAM / VRAM</strong>).</p>
                   </div>
                 </div>
+                <span class="raw-lock-badge hidden" id="mic-raw-banner">Modo Crudo activo — filtros desactivados</span>
               </div>
 
               <div class="engine-options-grid" id="mic-engine-grid">
-                <!-- Populated dynamically by app.js -->
+                <!-- Populated dynamically by mic.js -->
               </div>
 
               <!-- Slimmer Ambient Explanation Strip -->
@@ -303,7 +399,7 @@
               <div class="engine-subcontrols" id="mic-engine-subcontrols">
                 <div class="slider-control" id="ctrl-nv-mode-wrap">
                   <div class="slider-head">
-                    <span>Modo NVIDIA RTX</span>
+                    <span class="label-with-tip">Modo NVIDIA RTX <span class="info-tip" tabindex="0" data-tip="Denoise quita teclado y ventiladores. Anti-Eco agrega reducción de reverberación si tu pieza tiene eco. Studio Voice realza la voz estilo micrófono de estudio (usa un poco más de GPU).">i</span></span>
                   </div>
                   <select id="mic-nv-mode" class="full-select">
                     <option value="denoiser">Supresión de Ruido (Teclado, ventiladores, fondo)</option>
@@ -314,7 +410,7 @@
 
                 <div class="slider-control" id="ctrl-ai-strength-wrap">
                   <div class="slider-head">
-                    <span>Intensidad de limpieza</span>
+                    <span class="label-with-tip">Intensidad de limpieza <span class="info-tip" tabindex="0" data-tip="Controla cuánto se mezcla la señal limpia con tu voz original. Valores bajos (40–70%) suenan más naturales; valores altos (85–100%) borran teclado y ruido agresivamente, aunque pueden sonar un poco más secos.">i</span></span>
                     <span class="mono-val val-pill" id="mic-ai-strength-val">95%</span>
                   </div>
                   <input type="range" id="mic-ai-strength" min="0" max="100" step="1" value="95" />
@@ -322,7 +418,7 @@
 
                 <div class="slider-control" id="ctrl-pf-wrap">
                   <div class="slider-head">
-                    <span>Post-Filtro extra</span>
+                    <span class="label-with-tip">Post-Filtro extra <span class="info-tip" tabindex="0" data-tip="Exclusivo de DeepFilterNet 3: atenúa aún más el murmullo residual entre palabras. En 0.000 suena más natural; subirlo hacia 0.030–0.050 limpia más fondo pero puede afinar un poco tu voz.">i</span></span>
                     <span class="mono-val val-pill" id="mic-pf-val">0.015</span>
                   </div>
                   <input type="range" id="mic-pf-slider" min="0" max="0.05" step="0.005" value="0.015" />
@@ -333,13 +429,13 @@
             <!-- Dynamics & Smart Gate Grid -->
             <div class="mic-cards-grid two-cols">
               <!-- Smart Noise Gate + Silero VAD Card -->
-              <div class="card">
+              <div class="card" id="mic-gate-card">
                 <div class="card-header">
                   <div class="card-title-with-icon">
                     <span class="title-icon green">
                       <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                     </span>
-                    <h3>Noise Gate Inteligente</h3>
+                    <h3 class="label-with-tip">Noise Gate Inteligente <span class="info-tip" tabindex="0" data-tip="Cierra el micrófono automáticamente cuando no estás hablando para cortar respiración, ventiladores o ruidos de fondo. La línea blanca sobre la barra de Entrada muestra el punto exacto donde abre.">i</span></h3>
                   </div>
                   <label class="switch">
                     <input type="checkbox" id="mic-gate-toggle" checked />
@@ -349,7 +445,7 @@
                 <p class="card-desc">Silencia ruidos lejanos cuando estás callado. La línea blanca del medidor marca el umbral.</p>
                 <div class="slider-control">
                   <div class="slider-head">
-                    <span>Umbral para abrir</span>
+                    <span class="label-with-tip">Umbral para abrir <span class="info-tip" tabindex="0" data-tip="Nivel mínimo de volumen (dB) que debe superar tu voz para abrir el micrófono. Más a la izquierda (-60 dB) abre muy fácil (ideal si hablás suave); más a la derecha (-30 dB) exige hablar más fuerte y bloquea más ruido.">i</span></span>
                     <span class="mono-val val-pill" id="mic-gate-val">-47 dB</span>
                   </div>
                   <input type="range" id="mic-gate-slider" min="-65" max="-20" step="1" value="-47" />
@@ -358,7 +454,7 @@
                 <div class="vad-subbox">
                   <div class="vad-row">
                     <div>
-                      <strong>Detector de Voz Humana (Silero VAD)</strong>
+                      <strong class="label-with-tip">Detector de Voz Humana (Silero VAD) <span class="info-tip" tabindex="0" data-tip="Usa una red neuronal ultra liviana (+0.2% CPU, 0 VRAM) que solo deja abrir el Gate si detecta voz humana real. Evita que golpes de teclado, clics o la mesa abran el micrófono. Se descarga solo si apagás el Gate.">i</span></strong>
                       <small>Ignora golpes de teclado o mesa (+0.2% CPU · 0 VRAM)</small>
                     </div>
                     <label class="switch">
@@ -368,7 +464,7 @@
                   </div>
                   <div class="slider-control" id="ctrl-vad-sens-wrap">
                     <div class="slider-head">
-                      <span>Exigencia de voz humana</span>
+                      <span class="label-with-tip">Exigencia de voz humana <span class="info-tip" tabindex="0" data-tip="Qué tan seguro debe estar Silero VAD de que estás hablando. Más bajo (20–35%) evita cortar susurros o frases largas; más alto (60–85%) bloquea casi cualquier ruido aunque exige hablar claro.">i</span></span>
                       <span class="mono-val val-pill" id="mic-vad-sens-val">45%</span>
                     </div>
                     <input type="range" id="mic-vad-sens" min="15" max="85" step="5" value="45" />
@@ -378,29 +474,31 @@
 
               <!-- Gain & Leveler Card -->
               <div class="card">
-                <div class="card-header">
-                  <div class="card-title-with-icon">
-                    <span class="title-icon purple">
-                      <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
-                    </span>
-                    <h3>Ganancia y Nivelador</h3>
+                <div id="mic-gain-dsp-group">
+                  <div class="card-header">
+                    <div class="card-title-with-icon">
+                      <span class="title-icon purple">
+                        <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                      </span>
+                      <h3 class="label-with-tip">Ganancia y Nivelador <span class="info-tip" tabindex="0" data-tip="El Nivelador (compresor suave de voz) reduce los gritos y levanta los susurros para que tus amigos siempre te escuchen parejo en Discord o en stream.">i</span></h3>
+                    </div>
+                    <label class="switch" title="Activar nivelador automático de volumen">
+                      <input type="checkbox" id="mic-comp-toggle" />
+                      <span class="slider"></span>
+                    </label>
                   </div>
-                  <label class="switch" title="Activar nivelador automático de volumen">
-                    <input type="checkbox" id="mic-comp-toggle" />
-                    <span class="slider"></span>
-                  </label>
-                </div>
-                <p class="card-desc">Ajustá el volumen de tu voz o activá el Nivelador para emparejar cuando hablás suave vs fuerte.</p>
-                <div class="slider-control">
-                  <div class="slider-head">
-                    <span>Boost de Voz</span>
-                    <span class="mono-val val-pill" id="mic-gain-val">+2.0 dB</span>
+                  <p class="card-desc">Ajustá el volumen de tu voz o activá el Nivelador para emparejar cuando hablás suave vs fuerte.</p>
+                  <div class="slider-control">
+                    <div class="slider-head">
+                      <span class="label-with-tip">Boost de Voz <span class="info-tip" tabindex="0" data-tip="Sube o baja el volumen final de tu micrófono (en decibeles) después del filtro de IA y antes de enviarlo a Discord. En 0.0 dB queda sin cambios; no se aplica en modo Crudo.">i</span></span>
+                      <span class="mono-val val-pill" id="mic-gain-val">+2.0 dB</span>
+                    </div>
+                    <input type="range" id="mic-gain-slider" min="-12" max="12" step="0.5" value="2" />
                   </div>
-                  <input type="range" id="mic-gain-slider" min="-12" max="12" step="0.5" value="2" />
                 </div>
-                <div class="slider-control">
+                <div class="slider-control" id="mic-sidetone-vol-wrap">
                   <div class="slider-head">
-                    <span>Volumen del Monitor (Sidetone)</span>
+                    <span class="label-with-tip">Volumen del Monitor (Sidetone) <span class="info-tip" tabindex="0" data-tip="Solo afecta qué tan fuerte escuchás tu propia voz en tus auriculares cuando activás «Monitor». No cambia el volumen que escuchan los demás en Discord y sigue activo en modo Crudo.">i</span></span>
                     <span class="mono-val val-pill" id="mic-sidetone-vol-val">85%</span>
                   </div>
                   <input type="range" id="mic-sidetone-vol" min="0" max="150" step="5" value="85" />
@@ -410,13 +508,13 @@
           </div>
 
           <!-- Right column: Mic Voice EQ quick selector -->
-          <div class="mic-eq-column card">
+          <div class="mic-eq-column card" id="mic-eq-card">
             <div class="card-header">
               <div class="card-title-with-icon">
                 <span class="title-icon amber">
                   <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
                 </span>
-                <h3>Ecualizador de Voz</h3>
+                <h3 class="label-with-tip">Ecualizador de Voz <span class="info-tip" tabindex="0" data-tip="Aplica un ecualizador paramétrico de 10 bandas a tu voz (por ejemplo Deep Voice o Broadcast). Se guarda automáticamente dentro de cada perfil de micrófono y se desactiva en modo Crudo.">i</span></h3>
               </div>
               <button class="btn-secondary btn-xs" id="btn-mic-open-eq">10 bandas</button>
             </div>
@@ -698,6 +796,24 @@
                   <svg class="svg-icon" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                   Copiar diagnóstico
                 </button>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <strong>Respaldo de configuración (.json)</strong>
+                  <small>Exportá o restaurá tus perfiles EQ, perfiles de micrófono, favoritos, reglas de apps y atajos en un archivo portable. No sobrescribe tus cables ni dispositivos de esta PC.</small>
+                </div>
+                <div class="settings-row-actions">
+                  <button class="btn-secondary btn-sm btn-with-icon" id="btn-export-backup" type="button">
+                    <svg class="svg-icon" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                    Exportar backup
+                  </button>
+                  <button class="btn-secondary btn-sm btn-with-icon" id="btn-import-backup" type="button">
+                    <svg class="svg-icon" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    Restaurar backup
+                  </button>
+                  <input type="file" id="backup-file-input" accept=".json,application/json" class="hidden" />
+                </div>
               </div>
             </div>
 
@@ -988,6 +1104,168 @@
       </div>
     </div>
   </div>
+
+  <!-- Mic Profile Save / Rename Modal -->
+  <div class="wizard-overlay hidden" id="mic-profile-modal-overlay" role="dialog" aria-modal="true">
+    <div class="wizard-modal mic-prof-modal">
+      <div class="wizard-header">
+        <div class="brand-cluster">
+          <span class="title-icon amber" style="width:32px;height:32px;">
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+          </span>
+          <div>
+            <h2 id="mic-prof-modal-title">Guardar perfil de micrófono</h2>
+            <p class="card-desc" id="mic-prof-modal-sub">Captura el motor IA, sliders, Gate, Silero VAD, nivelador, boost y EQ de voz actuales.</p>
+          </div>
+        </div>
+        <button class="icon-btn" id="mic-prof-modal-close" title="Cerrar">✕</button>
+      </div>
+      <div class="wizard-body mic-prof-modal-body">
+        <div class="field">
+          <label for="mic-prof-name-input">Nombre del perfil</label>
+          <input type="text" id="mic-prof-name-input" maxlength="48" placeholder="Ej: Stream RTX · Deep Voice" autocomplete="off" />
+        </div>
+        <div class="mic-prof-summary-wrap" id="mic-prof-summary-wrap">
+          <span class="mic-prof-summary-lbl">Ajustes que se guardarán</span>
+          <div class="mic-prof-summary-chips" id="mic-prof-summary-preview"></div>
+        </div>
+      </div>
+      <div class="wizard-footer">
+        <button class="btn-ghost" id="mic-prof-modal-cancel">Cancelar</button>
+        <div style="flex:1"></div>
+        <button class="btn-primary" id="mic-prof-modal-save">Guardar perfil</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- EQ Profile Modal (New / Save Copy / Rename / Clone to Channel / Delete) -->
+  <div class="wizard-overlay hidden" id="eq-profile-modal-overlay" role="dialog" aria-modal="true">
+    <div class="wizard-modal mic-prof-modal">
+      <div class="wizard-header">
+        <div class="brand-cluster">
+          <span class="title-icon blue" style="width:32px;height:32px;">
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          </span>
+          <div>
+            <h2 id="eq-prof-modal-title">Guardar perfil de EQ</h2>
+            <p class="card-desc" id="eq-prof-modal-sub">Organizá tus perfiles personalizados por canal.</p>
+          </div>
+        </div>
+        <button class="icon-btn" id="eq-prof-modal-close" type="button" title="Cerrar">✕</button>
+      </div>
+      <div class="wizard-body mic-prof-modal-body">
+        <div class="field" id="eq-prof-modal-name-wrap">
+          <label for="eq-prof-name-input">Nombre del perfil</label>
+          <input type="text" id="eq-prof-name-input" maxlength="52" placeholder="Ej: Mis Auris · AutoEq" autocomplete="off" />
+        </div>
+        <div class="field hidden" id="eq-prof-modal-channel-wrap">
+          <label for="eq-prof-channel-select">Canal destino</label>
+          <select id="eq-prof-channel-select" class="full-select">
+            <option value="game">Juego</option>
+            <option value="chat">Chat</option>
+            <option value="media">Medios</option>
+            <option value="aux">Aux</option>
+            <option value="mic">Micrófono</option>
+          </select>
+        </div>
+        <div class="eq-modal-warn hidden" id="eq-prof-modal-warn"></div>
+      </div>
+      <div class="wizard-footer">
+        <button class="btn-ghost" id="eq-prof-modal-cancel" type="button">Cancelar</button>
+        <div style="flex:1"></div>
+        <button class="btn-primary" id="eq-prof-modal-confirm" type="button">Guardar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- AutoEq.app / EqualizerAPO Import Modal -->
+  <div class="wizard-overlay hidden" id="autoeq-modal-overlay" role="dialog" aria-modal="true">
+    <div class="wizard-modal autoeq-modal">
+      <div class="wizard-header">
+        <div class="brand-cluster">
+          <span class="title-icon green" style="width:32px;height:32px;">
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          </span>
+          <div>
+            <h2>Importar desde AutoEq.app / EqualizerAPO</h2>
+            <p class="card-desc">Mejorá al instante tus auriculares buscando su calibración profesional exacta.</p>
+          </div>
+        </div>
+        <button class="icon-btn" id="autoeq-modal-close" type="button" title="Cerrar">✕</button>
+      </div>
+      <div class="wizard-body autoeq-modal-body">
+        <div class="autoeq-steps">
+          <div class="autoeq-step-card">
+            <span class="autoeq-step-num">1</span>
+            <div>
+              <strong>Buscá tus auriculares</strong>
+              <small>Entrá a AutoEq.app y escribí tu modelo (ej. HyperX Cloud II, HD 560S, Moondrop Chu).</small>
+            </div>
+          </div>
+          <div class="autoeq-step-card">
+            <span class="autoeq-step-num">2</span>
+            <div>
+              <strong>Elegí "EqualizerAPO ParametricEQ"</strong>
+              <small>En "Select equalizer app" elegí ese formato y descargá o copiá el texto.</small>
+            </div>
+          </div>
+          <div class="autoeq-step-card">
+            <span class="autoeq-step-num">3</span>
+            <div>
+              <strong>Pegalo o cargá el .txt acá</strong>
+              <small>LSDMix ajusta las 10 bandas y el Preamp automáticamente.</small>
+            </div>
+          </div>
+        </div>
+
+        <div class="autoeq-actions-bar">
+          <button class="btn-secondary btn-sm btn-with-icon" id="btn-open-autoeq-site" type="button">
+            Abrir AutoEq.app ↗
+          </button>
+          <button class="btn-secondary btn-sm btn-with-icon" id="btn-autoeq-file" type="button">
+            Cargar archivo .txt
+          </button>
+          <input type="file" id="autoeq-file-input" accept=".txt,.apo,text/plain" class="hidden" />
+        </div>
+
+        <div class="field">
+          <label for="autoeq-textarea">Texto EqualizerAPO (también acepta GraphicEQ como respaldo)</label>
+          <textarea id="autoeq-textarea" class="autoeq-textarea" rows="7" placeholder="Preamp: -5.4 dB&#10;Filter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.70&#10;Filter 2: ON PK Fc 240 Hz Gain -2.3 dB Q 1.10&#10;..."></textarea>
+        </div>
+
+        <div class="autoeq-preview-box hidden" id="autoeq-preview-box"></div>
+
+        <div class="autoeq-meta-row">
+          <div class="field" style="flex:1;">
+            <label for="autoeq-name-input">Nombre del perfil</label>
+            <input type="text" id="autoeq-name-input" maxlength="52" placeholder="Ej: HD 560S · AutoEq" />
+          </div>
+        </div>
+
+        <div class="autoeq-channels-box">
+          <div class="autoeq-channels-head">
+            <label>Aplicar y guardar en canales</label>
+            <button class="btn-ghost btn-xs" id="btn-autoeq-all-out" type="button">Todos de salida (Juego · Medios · Aux)</button>
+          </div>
+          <div class="autoeq-channels-picker" id="autoeq-channels-picker">
+            <label class="autoeq-ch-chip"><input type="checkbox" value="game" /> <span>Juego</span></label>
+            <label class="autoeq-ch-chip"><input type="checkbox" value="media" /> <span>Medios</span></label>
+            <label class="autoeq-ch-chip"><input type="checkbox" value="aux" /> <span>Aux</span></label>
+            <label class="autoeq-ch-chip"><input type="checkbox" value="chat" /> <span>Chat</span></label>
+            <label class="autoeq-ch-chip"><input type="checkbox" value="mic" /> <span>Micrófono</span></label>
+          </div>
+        </div>
+      </div>
+      <div class="wizard-footer">
+        <button class="btn-ghost" id="autoeq-modal-cancel" type="button">Cancelar</button>
+        <div style="flex:1"></div>
+        <button class="btn-primary" id="btn-autoeq-confirm" type="button" disabled>Importar y activar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Global floating tooltip (never clipped by scroll containers) -->
+  <div class="floating-tooltip hidden" id="global-tooltip" role="tooltip"></div>
 
   <!-- Toast notification -->
   <div class="toast hidden" id="toast"></div>

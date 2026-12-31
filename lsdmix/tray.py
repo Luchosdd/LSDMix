@@ -182,6 +182,38 @@ class LSDMixTray:
             items.append(pystray.MenuItem("Sin perfiles", lambda _i, _m: None, enabled=False))
         return items
 
+    def _make_mic_profile_action(self, pid: str) -> Callable[[pystray.Icon, pystray.MenuItem], None]:
+        def _action(_icon: pystray.Icon, _item: pystray.MenuItem) -> None:
+            self._bg(lambda: self.service.apply_mic_profile(pid))
+
+        return _action
+
+    def _make_mic_profile_checked(self, pid: str) -> Callable[[pystray.MenuItem], bool]:
+        def _checked(_item: pystray.MenuItem) -> bool:
+            return self.service.store.state.get("active_mic_profile_id") == pid
+
+        return _checked
+
+    def _mic_profile_items(self) -> list[pystray.MenuItem]:
+        profiles = self.service.store.state.get("mic_profiles", [])
+        items: list[pystray.MenuItem] = []
+        for p in profiles[:10]:
+            pid = p.get("id")
+            name = p.get("name")
+            if not pid or not name:
+                continue
+            items.append(
+                pystray.MenuItem(
+                    name,
+                    self._make_mic_profile_action(pid),
+                    checked=self._make_mic_profile_checked(pid),
+                    radio=True,
+                )
+            )
+        if not items:
+            items.append(pystray.MenuItem("Sin perfiles guardados", lambda _i, _m: None, enabled=False))
+        return items
+
     def _build_menu(self) -> pystray.Menu:
         items: list[pystray.MenuItem] = [
             pystray.MenuItem("Abrir LSDMix", lambda _i, _m: self._bg(self.on_open), default=True),
@@ -199,6 +231,10 @@ class LSDMixTray:
                 pystray.MenuItem(
                     "Perfil Juego",
                     pystray.Menu(lambda: self._game_preset_items()),
+                ),
+                pystray.MenuItem(
+                    "Perfil Micrófono",
+                    pystray.Menu(lambda: self._mic_profile_items()),
                 ),
                 pystray.MenuItem(
                     "Silenciar Micrófono",

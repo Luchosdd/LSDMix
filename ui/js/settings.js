@@ -1,7 +1,7 @@
 /* Tab 5: Settings (General + Global Hotkeys Sub-Tabs) */
 
 import { HOTKEY_GROUPS, THEME_CATALOG } from "./constants.js";
-import { api, copyTextToClipboard, esc, showToast, state } from "./state.js";
+import { api, copyTextToClipboard, esc, preloadAllChannelPresets, showToast, state } from "./state.js";
 import { openSetupWizard } from "./wizard.js";
 
 let checkingUpdates = false;
@@ -371,7 +371,7 @@ export function renderSettingsTab() {
   renderHotkeysSubtab();
 }
 
-export function bindSettingsEvents(onSwitchTab, onHeaderRefresh = null) {
+export function bindSettingsEvents(onSwitchTab, onHeaderRefresh = null, onStateRestored = null) {
   document.getElementById("btn-open-settings").addEventListener("click", () => {
     recordingHotkeyAction = null;
     onSwitchTab(state.activeTab === "settings" ? "mixer" : "settings");
@@ -483,6 +483,62 @@ export function bindSettingsEvents(onSwitchTab, onHeaderRefresh = null) {
   const diagBtn = document.getElementById("btn-copy-diagnostics");
   if (diagBtn) {
     diagBtn.addEventListener("click", () => copyDiagnostics());
+  }
+
+  const exportBackupBtn = document.getElementById("btn-export-backup");
+  if (exportBackupBtn) {
+    exportBackupBtn.addEventListener("click", async () => {
+      try {
+        const res = await api("GET", "/api/backup/export");
+        const blob = new Blob([JSON.stringify(res.backup, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = res.filename || "LSDMix_Backup.json";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast(`Backup exportado: ${a.download}`);
+      } catch (err) {
+        showToast(err.message || "Error al exportar backup");
+      }
+    });
+  }
+
+  const importBackupBtn = document.getElementById("btn-import-backup");
+  const backupInput = document.getElementById("backup-file-input");
+  if (importBackupBtn && backupInput) {
+    importBackupBtn.addEventListener("click", () => backupInput.click());
+    backupInput.addEventListener("change", () => {
+      const file = backupInput.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const parsed = JSON.parse(String(reader.result || "{}"));
+          const res = await api("POST", "/api/backup/import", { backup: parsed });
+          await preloadAllChannelPresets();
+          state.snapshot = res.state;
+          renderSettingsTab();
+          if (typeof onStateRestored === "function") onStateRestored(true);
+          const s = res.summary || {};
+          showToast(
+            `Backup restaurado: ${s.custom_presets ?? 0} perfiles EQ · ${s.mic_profiles ?? 0} perfiles Mic · ${s.app_rules ?? 0} reglas`
+          );
+        } catch (err) {
+          let msg = err.message || "Archivo de backup inválido.";
+          try {
+            const j = JSON.parse(msg);
+            if (j.detail) msg = j.detail;
+          } catch (_) {}
+          showToast(`No se pudo restaurar: ${msg}`);
+        } finally {
+          backupInput.value = "";
+        }
+      };
+      reader.readAsText(file, "utf-8");
+    });
   }
 
   const openWnBtn = document.getElementById("btn-open-whats-new");

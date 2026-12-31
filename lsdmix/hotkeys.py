@@ -272,7 +272,12 @@ class GlobalHotkeyManager:
                         continue
                     mods, vk = parsed
                     # Allow key repeat for volume/chatmix adjustments; no-repeat for mute/toggle
-                    is_toggle = action.endswith("_mute") or action.startswith("preset_") or action == "chatmix_center"
+                    is_toggle = (
+                        action.endswith("_mute")
+                        or action.endswith("_raw")
+                        or action.startswith("preset_")
+                        or action == "chatmix_center"
+                    )
                     reg_mods = mods | (MOD_NOREPEAT if is_toggle else 0)
                     ok = user32.RegisterHotKey(None, next_id, reg_mods, vk)
                     if ok:

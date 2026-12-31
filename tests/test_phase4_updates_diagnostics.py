@@ -784,6 +784,136 @@ class Phase4UpdatesAndDiagnosticsTests(unittest.TestCase):
 
             svc.stop()
 
+    def test_mic_raw_mode_and_mic_profiles_crud(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = ConfigStore(state_path=Path(tmpdir) / "state.json")
+            svc = LSDMixService(store=store)
+            mic_cfg_pushes: list[dict] = []
+
+            class _FakeEngine:
+                latest_telemetry: dict = {}
+
+                def set_mic_config(self, cfg: dict) -> None:
+                    mic_cfg_pushes.append(dict(cfg))
+
+                def set_sidetone(self, *_args) -> None:
+                    pass
+
+                def stop(self) -> None:
+                    pass
+
+            svc._engine = _FakeEngine()  # type: ignore[assignment]
+            svc._engine_running = True
+
+            # Save baseline user mic DSP values
+            svc.update_mic_dsp(
+                {
+                    "engine": "deepfilternet3",
+                    "ai_strength": 0.9,
+                    "gate_enabled": True,
+                    "silero_vad_enabled": True,
+                    "gate_threshold_db": -44.0,
+                    "compressor_enabled": True,
+                    "gain_db": 6.0,
+                }
+            )
+            svc.store.state["mixer"]["channels"]["mic"]["volume"] = 0.8
+
+            # 1. Switching to 'raw' sends pure bypass payload WITHOUT destroying saved slider values
+            svc.update_mic_dsp({"engine": "raw"})
+            raw_payload = mic_cfg_pushes[-1]
+            self.assertTrue(raw_payload["bypass_all"])
+            self.assertEqual(raw_payload["engine"], "none")
+            self.assertFalse(raw_payload["ai_denoise_enabled"])
+            self.assertFalse(raw_payload["gate_enabled"])
+            self.assertFalse(raw_payload["silero_vad_enabled"])
+            self.assertFalse(raw_payload["compressor_enabled"])
+            self.assertAlmostEqual(raw_payload["volume"], 0.8, places=4)  # no +6 dB boost!
+            # Saved sliders remain intact when switching back
+            self.assertTrue(svc.store.state["mic_dsp"]["gate_enabled"])
+            self.assertTrue(svc.store.state["mic_dsp"]["compressor_enabled"])
+            self.assertEqual(svc.store.state["mic_dsp"]["gain_db"], 6.0)
+
+            # 2. Full Mic Profile lifecycle via FastAPI TestClient
+            mic_presets = [p for p in store.get_all_presets() if p.get("channel") == "mic"]
+            self.assertTrue(len(mic_presets) >= 1)
+            eq_a = mic_presets[0]["id"]
+            eq_b = mic_presets[min(1, len(mic_presets) - 1)]["id"]
+
+            app = create_app(svc)
+            client = TestClient(app)
+
+            # Profile A: RTX Studio
+            svc.update_mic_dsp(
+                {
+                    "engine": "nvidia_maxine",
+                    "nvidia_mode": "studio_voice",
+                    "ai_strength": 1.0,
+                    "gate_enabled": True,
+                    "gate_threshold_db": -38.0,
+                    "compressor_enabled": True,
+                    "gain_db": 4.0,
+                    "sidetone_enabled": False,
+                    "sidetone_volume": 0.65,
+                }
+            )
+            svc.store.state["mixer"]["channels"]["mic"]["active_preset_id"] = eq_a
+            svc.store.state["mixer"]["channels"]["mic"]["muted"] = True
+            r_save_a = client.post("/api/mic/profiles", json={"name": "RTX Studio"})
+            self.assertEqual(r_save_a.status_code, 200)
+            prof_a_id = r_save_a.json()["profile"]["id"]
+
+            # Profile B: Juegos Pesados
+            svc.update_mic_dsp(
+                {
+                    "engine": "deepfilternet3",
+                    "ai_strength": 0.75,
+                    "gate_enabled": False,
+                    "compressor_enabled": False,
+                    "gain_db": 1.0,
+                }
+            )
+            svc.store.state["mixer"]["channels"]["mic"]["active_preset_id"] = eq_b
+            r_save_b = client.post("/api/mic/profiles", json={"name": "Juegos Pesados"})
+            self.assertEqual(r_save_b.status_code, 200)
+            self.assertEqual(len(r_save_b.json()["state"]["mic_profiles"]), 2)
+
+            # Apply Profile A: restores all DSP + EQ atomically, does NOT alter sidetone or mute
+            svc.store.state["mic_dsp"]["sidetone_enabled"] = True
+            svc.store.state["mic_dsp"]["sidetone_volume"] = 0.9
+            svc.store.state["mixer"]["channels"]["mic"]["muted"] = False
+            mic_cfg_pushes.clear()
+            r_apply = client.post(f"/api/mic/profiles/{prof_a_id}/apply")
+            self.assertEqual(r_apply.status_code, 200)
+            st = r_apply.json()
+            self.assertEqual(st["active_mic_profile_id"], prof_a_id)
+            self.assertEqual(st["mic_dsp"]["engine"], "nvidia_maxine")
+            self.assertEqual(st["mic_dsp"]["nvidia_mode"], "studio_voice")
+            self.assertEqual(st["mic_dsp"]["ai_strength"], 1.0)
+            self.assertEqual(st["mic_dsp"]["gain_db"], 4.0)
+            self.assertTrue(st["mic_dsp"]["gate_enabled"])
+            self.assertTrue(st["mic_dsp"]["compressor_enabled"])
+            self.assertEqual(st["mixer"]["channels"]["mic"]["active_preset_id"], eq_a)
+            # Sidetone & mute preserved!
+            self.assertTrue(st["mic_dsp"]["sidetone_enabled"])
+            self.assertEqual(st["mic_dsp"]["sidetone_volume"], 0.9)
+            self.assertFalse(st["mixer"]["channels"]["mic"]["muted"])
+            self.assertEqual(len(mic_cfg_pushes), 1)
+
+            # Rename Profile A
+            r_ren = client.patch(f"/api/mic/profiles/{prof_a_id}", json={"name": "Stream RTX"})
+            self.assertEqual(r_ren.status_code, 200)
+            renamed = next(p for p in r_ren.json()["mic_profiles"] if p["id"] == prof_a_id)
+            self.assertEqual(renamed["name"], "Stream RTX")
+
+            # Delete Profile A clears active_mic_profile_id
+            r_del = client.delete(f"/api/mic/profiles/{prof_a_id}")
+            self.assertEqual(r_del.status_code, 200)
+            self.assertIsNone(r_del.json()["active_mic_profile_id"])
+            self.assertEqual(len(r_del.json()["mic_profiles"]), 1)
+
+            svc.stop()
+
 
 if __name__ == "__main__":
     unittest.main()
