@@ -761,6 +761,7 @@
                     <div class="wiz-cable-head" style="margin-bottom:0">
                       <h3>Actualizaciones y Diagnóstico</h3>
                       <span class="badge mono-val" id="settings-version-badge">v1.1.0</span>
+                      <span class="mode-tag vol" id="settings-mode-badge">Portable</span>
                     </div>
                     <p class="card-desc">100% Zero Telemetry: sin chequeos en segundo plano a menos que los actives.</p>
                   </div>
@@ -800,8 +801,8 @@
 
               <div class="setting-row">
                 <div class="setting-info">
-                  <strong>Respaldo de configuración (.json)</strong>
-                  <small>Exportá o restaurá tus perfiles EQ, perfiles de micrófono, favoritos, reglas de apps y atajos en un archivo portable. No sobrescribe tus cables ni dispositivos de esta PC.</small>
+                  <strong>Respaldo o migración desde portable (.json)</strong>
+                  <small>Exportá o restaurá un backup de LSDMix, o importá directamente <code>lsdmix_state.json</code> desde tu carpeta portable. No sobrescribe tus cables ni dispositivos locales.</small>
                 </div>
                 <div class="settings-row-actions">
                   <button class="btn-secondary btn-sm btn-with-icon" id="btn-export-backup" type="button">
@@ -923,6 +924,15 @@
           </div>
 
           <p class="card-desc" id="wiz-step1-desc">Los cables virtuales de salida son <strong>solo para poder ecualizar</strong> cada canal por separado. Sin cables extra, el volumen independiente, mute, atajos y ChatMix funcionan igual.</p>
+
+          <div class="wiz-portable-row" id="wiz-portable-migrate-row">
+            <div>
+              <strong>¿Venís de la versión portable?</strong>
+              <small>Importá tu <code>lsdmix_state.json</code> (o un backup <code>.json</code>) para conservar todos tus perfiles de EQ, favoritos, micrófono, reglas y atajos.</small>
+            </div>
+            <button type="button" class="btn-secondary btn-sm" id="wiz-btn-import-portable">Importar JSON</button>
+            <input type="file" id="wiz-portable-file-input" accept=".json,application/json" class="hidden" />
+          </div>
 
           <div class="wiz-cable-list">
             <div class="wiz-cable-row">
@@ -1260,6 +1270,52 @@
         <button class="btn-ghost" id="autoeq-modal-cancel" type="button">Cancelar</button>
         <div style="flex:1"></div>
         <button class="btn-primary" id="btn-autoeq-confirm" type="button" disabled>Importar y activar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Update Available / 1-Click Installer Modal -->
+  <div class="wizard-overlay hidden" id="update-modal-overlay" role="dialog" aria-modal="true">
+    <div class="wizard-modal upd-modal">
+      <div class="wizard-header">
+        <div class="brand-cluster">
+          <span class="title-icon green" style="width:32px;height:32px;">
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><polyline points="5 12 12 5 19 12"/></svg>
+          </span>
+          <div>
+            <div class="wiz-cable-head" style="margin-bottom:0">
+              <h2 id="upd-modal-title">Nueva versión disponible</h2>
+              <span class="mode-tag vol" id="upd-modal-mode-badge">Instalado</span>
+            </div>
+            <p class="card-desc" id="upd-modal-sub">Verificamos el archivo mediante hash SHA-256 antes de instalar.</p>
+          </div>
+        </div>
+        <button class="icon-btn" id="upd-modal-close" type="button" title="Cerrar">✕</button>
+      </div>
+      <div class="wizard-body upd-modal-body">
+        <pre class="update-notes-preview upd-modal-notes" id="upd-modal-notes"></pre>
+
+        <div class="upd-portable-hint hidden" id="upd-modal-portable-hint">
+          Estás usando LSDMix en <strong>modo portable</strong>. Para conservar tu carpeta <code>data\</code> intacta, descargá el archivo <code>.zip</code> portable desde GitHub o exportá un backup antes de reemplazar los archivos.
+        </div>
+
+        <div class="upd-progress-wrap hidden" id="upd-modal-progress-wrap">
+          <div class="upd-progress-head">
+            <span id="upd-modal-progress-text">Preparando descarga...</span>
+            <span class="mono-val" id="upd-modal-progress-pct">0%</span>
+          </div>
+          <div class="upd-progress-track">
+            <div class="upd-progress-fill" id="upd-modal-progress-fill" style="width:0%"></div>
+          </div>
+        </div>
+
+        <div class="eq-modal-warn hidden" id="upd-modal-error"></div>
+      </div>
+      <div class="wizard-footer">
+        <button class="btn-ghost" id="upd-modal-cancel" type="button">Más tarde</button>
+        <div style="flex:1"></div>
+        <button class="btn-secondary" id="btn-upd-modal-github" type="button">Abrir en GitHub ↗</button>
+        <button class="btn-primary hidden" id="btn-upd-modal-install" type="button">Actualizar ahora (1 clic)</button>
       </div>
     </div>
   </div>

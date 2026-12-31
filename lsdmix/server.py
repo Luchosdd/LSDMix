@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from lsdmix import __version__
 from lsdmix.paths import get_app_root
 from lsdmix.service import LSDMixService
-from lsdmix.updates import is_allowed_release_url
+from lsdmix.updates import is_allowed_download_url, is_allowed_release_url
 
 UI_DIR = get_app_root() / "ui"
 
@@ -108,6 +108,7 @@ ALLOWED_EXTERNAL_URLS = {
 def create_app(
     service: LSDMixService,
     on_open_main: Callable[[], None] | None = None,
+    on_request_quit: Callable[[], None] | None = None,
 ) -> FastAPI:
     clients: set[WebSocket] = set()
     loop_holder: dict[str, asyncio.AbstractEventLoop | None] = {"loop": None}
@@ -362,6 +363,13 @@ def create_app(
     async def check_updates() -> dict[str, Any]:
         return await asyncio.to_thread(service.check_for_updates, True)
 
+    @app.post("/api/updates/install")
+    async def install_update() -> dict[str, Any]:
+        try:
+            return service.start_one_click_update(on_request_quit=on_request_quit)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     @app.get("/api/diagnostics")
     def get_diagnostics() -> dict[str, Any]:
         return {"report": service.get_diagnostic_report(), "version": __version__}
@@ -374,7 +382,11 @@ def create_app(
 
     @app.post("/api/open-url")
     def open_external_url(req: OpenUrlRequest) -> dict[str, bool]:
-        if req.url not in ALLOWED_EXTERNAL_URLS and not is_allowed_release_url(req.url):
+        if (
+            req.url not in ALLOWED_EXTERNAL_URLS
+            and not is_allowed_release_url(req.url)
+            and not is_allowed_download_url(req.url)
+        ):
             raise HTTPException(status_code=400, detail="URL no permitida")
         webbrowser.open(req.url)
         return {"ok": True}

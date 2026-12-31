@@ -1,5 +1,6 @@
 param(
-    [string]$Version = "1.1.2"
+    [string]$Version = "1.2.0",
+    [switch]$SkipInstaller
 )
 
 $ErrorActionPreference = "Stop"
@@ -8,6 +9,7 @@ Set-Location $PSScriptRoot
 $VenvPython = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
 $VenvPip = Join-Path $PSScriptRoot ".venv\Scripts\pip.exe"
 $EngineBin = Join-Path $PSScriptRoot "engine\target\release\lsdmix-engine.exe"
+$IssPath = Join-Path $PSScriptRoot "installer\LSDMix.iss"
 
 if (-not (Test-Path $VenvPython)) {
     throw "No se encontro .venv en $PSScriptRoot"
@@ -16,7 +18,7 @@ if (-not (Test-Path $EngineBin)) {
     throw "No se encontro $EngineBin. Compila primero con: cd engine; cargo build --release"
 }
 
-Write-Host "[1/4] Verificando PyInstaller..." -ForegroundColor Cyan
+Write-Host "[1/6] Verificando PyInstaller..." -ForegroundColor Cyan
 $PyInstallerExe = Join-Path $PSScriptRoot ".venv\Scripts\pyinstaller.exe"
 if (-not (Test-Path $PyInstallerExe)) {
     Write-Host "Instalando PyInstaller en .venv..." -ForegroundColor Yellow
@@ -28,10 +30,10 @@ if (-not (Test-Path $PyInstallerExe)) {
     if ($pipRc -ne 0) { throw "Error instalando PyInstaller" }
 }
 
-Write-Host "[2/4] Limpiando compilaciones previas..." -ForegroundColor Cyan
+Write-Host "[2/6] Limpiando compilaciones previas..." -ForegroundColor Cyan
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "build", "dist", "LSDMix.spec"
 
-Write-Host "[3/4] Empaquetando LSDMix.exe (modo portable)..." -ForegroundColor Cyan
+Write-Host "[3/6] Empaquetando LSDMix.exe..." -ForegroundColor Cyan
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 & $VenvPython -m PyInstaller `
@@ -68,7 +70,7 @@ $ErrorActionPreference = $prevEap
 
 if ($pyiRc -ne 0) { throw "PyInstaller fallo con codigo $pyiRc" }
 
-Write-Host "[4/4] Copiando motor Rust, modelos IA, UI y presets..." -ForegroundColor Cyan
+Write-Host "[4/6] Copiando motor Rust, modelos IA, UI y presets..." -ForegroundColor Cyan
 $OutDir = Join-Path $PSScriptRoot "dist\LSDMix"
 
 Copy-Item $EngineBin (Join-Path $OutDir "lsdmix-engine.exe")
@@ -111,12 +113,86 @@ if (Test-Path (Join-Path $PSScriptRoot "presets\user_profile.json")) {
     Copy-Item (Join-Path $PSScriptRoot "presets\user_profile.json") (Join-Path $PresetsOut "user_profile.json")
 }
 
+# Safety: ensure no stale flags linger
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $OutDir "installed.flag")
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $OutDir "portable.flag")
+
+Write-Host "[5/6] Generando paquete portable ZIP (con portable.flag)..." -ForegroundColor Cyan
+$PortableFlag = Join-Path $OutDir "portable.flag"
+[System.IO.File]::WriteAllText(
+    $PortableFlag,
+    "portable`n",
+    (New-Object System.Text.UTF8Encoding($false))
+)
+
 $ZipPath = Join-Path $PSScriptRoot "dist\LSDMix_v${Version}_Portable.zip"
 if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
 Compress-Archive -Path $OutDir -DestinationPath $ZipPath -CompressionLevel Optimal
 
-$SizeMB = [math]::Round((Get-Item $ZipPath).Length / 1MB, 2)
+# Remove portable.flag immediately so the installer never packs it
+Remove-Item -Force -ErrorAction SilentlyContinue $PortableFlag
+
+$Artifacts = @($ZipPath)
+$SetupPath = $null
+
+if (-not $SkipInstaller) {
+    $IsccCmd = Get-Command iscc -ErrorAction SilentlyContinue
+    $Iscc = if ($IsccCmd) { $IsccCmd.Source } else { $null }
+    if (-not $Iscc) {
+        $Candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+        )
+        foreach ($cand in $Candidates) {
+            if ($cand -and (Test-Path $cand)) {
+                $Iscc = $cand
+                break
+            }
+        }
+    }
+
+    if ($Iscc) {
+        Write-Host "[6/6] Compilando instalador Inno Setup ($Iscc)..." -ForegroundColor Cyan
+        & $Iscc "/DMyAppVersion=$Version" $IssPath
+        if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup fallo con codigo $LASTEXITCODE"
+        }
+        $CandidateSetup = Join-Path $PSScriptRoot "dist\LSDMix_v${Version}_Setup.exe"
+        if (Test-Path $CandidateSetup) {
+            $SetupPath = $CandidateSetup
+            $Artifacts += $SetupPath
+        } else {
+            throw "No se encontro el instalador esperado: $CandidateSetup"
+        }
+    } else {
+        Write-Host "[6/6] AVISO: Inno Setup 6 (ISCC.exe) no encontrado. Se omitio el instalador Setup.exe." -ForegroundColor Yellow
+        Write-Host "      Instalalo con: winget install --id JRSoftware.InnoSetup" -ForegroundColor Yellow
+    }
+} else {
+    Write-Host "[6/6] Omitiendo instalador Setup.exe (-SkipInstaller activo)." -ForegroundColor Yellow
+}
+
+$SumsPath = Join-Path $PSScriptRoot "dist\SHA256SUMS.txt"
+$SumLines = @()
+foreach ($art in $Artifacts) {
+    $hash = (Get-FileHash -Path $art -Algorithm SHA256).Hash.ToLowerInvariant()
+    $fname = Split-Path -Leaf $art
+    $SumLines += "$hash  $fname"
+}
+[System.IO.File]::WriteAllText(
+    $SumsPath,
+    (($SumLines -join "`n") + "`n"),
+    (New-Object System.Text.UTF8Encoding($false))
+)
+
+$ZipMB = [math]::Round((Get-Item $ZipPath).Length / 1MB, 2)
 Write-Host ""
 Write-Host "Release generado correctamente:" -ForegroundColor Green
-Write-Host "  Carpeta: $OutDir"
-Write-Host "  ZIP:     $ZipPath ($SizeMB MB)"
+Write-Host "  Carpeta:     $OutDir"
+Write-Host "  Portable:    $ZipPath ($ZipMB MB)"
+if ($SetupPath) {
+    $SetupMB = [math]::Round((Get-Item $SetupPath).Length / 1MB, 2)
+    Write-Host "  Instalador:  $SetupPath ($SetupMB MB)"
+}
+Write-Host "  SHA-256:     $SumsPath"

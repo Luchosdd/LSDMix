@@ -9,7 +9,7 @@ import sys
 from typing import Any
 
 from lsdmix import __version__
-from lsdmix.paths import is_frozen
+from lsdmix.paths import get_runtime_mode
 
 VIRTUAL_KEYWORDS = (
     "vb-audio",
@@ -66,14 +66,16 @@ def _format_device_brief(dev: dict[str, Any] | None, fallback_name: str = "") ->
         return fallback_name or "(Not assigned / Direct)"
     name = _sanitize_text(str(dev.get("name") or "Unknown"), scrub_identities=False)
     rate = dev.get("native_sample_rate") or "?"
-    ch = dev.get("channels") or "?"
-    return f"{name} ({rate} Hz, {ch} ch)"
+    ch = dev.get("channels")
+    if ch:
+        return f"{name} ({rate} Hz, {ch} ch)"
+    return f"{name} ({rate} Hz)"
 
 
 def build_diagnostic_report(snapshot: dict[str, Any]) -> str:
     """Build a compact, Markdown-friendly diagnostic report with no personal data or raw GUIDs."""
     version = str(snapshot.get("app_version") or __version__)
-    mode = "portable" if is_frozen() else "source"
+    mode = get_runtime_mode()
     os_label = _get_windows_version_label()
     engine_running = bool(snapshot.get("engine_running"))
     last_error_raw = snapshot.get("last_error")
@@ -144,8 +146,9 @@ def build_diagnostic_report(snapshot: dict[str, Any]) -> str:
             name = _sanitize_text(str(d.get("name") or "Unknown"), scrub_identities=False)
             direction = d.get("direction") or "?"
             rate = d.get("native_sample_rate") or "?"
-            ch = d.get("channels") or "?"
-            lines.append(f"- {name} | {direction} | {rate} Hz | {ch} ch")
+            ch = d.get("channels")
+            ch_part = f" | {ch} ch" if ch else ""
+            lines.append(f"- {name} | {direction} | {rate} Hz{ch_part}")
     else:
         lines.append("- None detected")
 
@@ -186,8 +189,9 @@ def build_diagnostic_report(snapshot: dict[str, Any]) -> str:
             tag = "[DEFAULT] " if d.get("is_default") else ""
             name = _sanitize_text(str(d.get("name") or "Unknown"), scrub_identities=False)
             rate = d.get("native_sample_rate") or "?"
-            ch = d.get("channels") or "?"
-            lines.append(f"- {tag}{name} | {rate} Hz | {ch} ch")
+            ch = d.get("channels")
+            ch_part = f" | {ch} ch" if ch else ""
+            lines.append(f"- {tag}{name} | {rate} Hz{ch_part}")
     else:
         lines.append("- None")
 
@@ -197,8 +201,9 @@ def build_diagnostic_report(snapshot: dict[str, Any]) -> str:
             tag = "[DEFAULT] " if d.get("is_default") else ""
             name = _sanitize_text(str(d.get("name") or "Unknown"), scrub_identities=False)
             rate = d.get("native_sample_rate") or "?"
-            ch = d.get("channels") or "?"
-            lines.append(f"- {tag}{name} | {rate} Hz | {ch} ch")
+            ch = d.get("channels")
+            ch_part = f" | {ch} ch" if ch else ""
+            lines.append(f"- {tag}{name} | {rate} Hz{ch_part}")
     else:
         lines.append("- None")
 

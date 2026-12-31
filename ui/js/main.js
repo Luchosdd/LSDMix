@@ -11,6 +11,8 @@ import {
   bindSettingsEvents,
   cancelHotkeyRecording,
   copyDiagnostics,
+  handleUpdateProgress,
+  openUpdateModal,
   openWhatsNewModal,
   renderSettingsTab,
   renderUpdateStatus,
@@ -272,6 +274,8 @@ function connectWebSocket() {
         }
       } else if (msg.type === "telemetry") {
         updateTelemetryUI(msg.data);
+      } else if (msg.type === "update_progress") {
+        handleUpdateProgress(msg.data);
       }
     } catch (_) {}
   };
@@ -329,10 +333,7 @@ function bindGlobalEvents() {
   const headerUpdBtn = document.getElementById("btn-header-update");
   if (headerUpdBtn) {
     headerUpdBtn.addEventListener("click", () => {
-      switchTab("settings");
-      const genBtn = document.querySelector('.subnav-btn[data-subtab="general"]');
-      if (genBtn) genBtn.click();
-      document.getElementById("card-updates-diagnostics")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      openUpdateModal();
     });
   }
   const headerCheckUpdBtn = document.getElementById("btn-header-check-updates");

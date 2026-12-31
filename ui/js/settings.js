@@ -12,11 +12,33 @@ const WN_TAG_LABELS = {
   improvement: "Mejora",
 };
 
+const MODE_LABELS = {
+  installed: "Instalado",
+  portable: "Portable",
+  dev: "Desarrollo",
+};
+
+function canOneClickInstall(upd) {
+  return Boolean(
+    state.snapshot?.runtime_mode === "installed" &&
+      upd?.ok &&
+      upd?.update_available &&
+      upd?.installer_asset?.url &&
+      upd?.checksums_asset?.url
+  );
+}
+
 export function renderUpdateStatus() {
   if (!state.snapshot) return;
   const verBadge = document.getElementById("settings-version-badge");
   if (verBadge && state.snapshot.app_version) {
     verBadge.textContent = `v${state.snapshot.app_version}`;
+  }
+  const modeBadge = document.getElementById("settings-mode-badge");
+  if (modeBadge) {
+    const mode = state.snapshot.runtime_mode || "portable";
+    modeBadge.textContent = MODE_LABELS[mode] || mode;
+    modeBadge.className = `mode-tag ${mode === "installed" ? "dsp" : "vol"}`;
   }
   const autoChk = document.getElementById("set-auto-updates");
   if (autoChk) {
@@ -48,21 +70,36 @@ export function renderUpdateStatus() {
     const notesHtml = upd.release_notes
       ? `<pre class="update-notes-preview">${esc(upd.release_notes)}</pre>`
       : "";
+    const oneClick = canOneClickInstall(upd);
     box.className = "update-status-box available";
     box.innerHTML = `
       <div class="update-status-head">
         <strong>Nueva versión disponible: v${esc(upd.latest_version)}</strong>
-        <button class="btn-primary btn-sm" id="btn-open-release-url">Descargar en GitHub ↗</button>
+        <div class="settings-row-actions">
+          ${oneClick ? `<button class="btn-primary btn-sm" id="btn-settings-install-update">Actualizar ahora (1 clic)</button>` : ""}
+          <button class="${oneClick ? "btn-secondary" : "btn-primary"} btn-sm" id="btn-open-release-url">${oneClick ? "Ver en GitHub ↗" : "Descargar en GitHub ↗"}</button>
+        </div>
       </div>
       ${notesHtml}
     `;
+    const installBtn = box.querySelector("#btn-settings-install-update");
+    if (installBtn) {
+      installBtn.addEventListener("click", () => {
+        openUpdateModal();
+      });
+    }
     const dlBtn = box.querySelector("#btn-open-release-url");
-    if (dlBtn && upd.release_url) {
+    if (dlBtn) {
+      const targetUrl =
+        state.snapshot?.runtime_mode === "portable" && upd.portable_asset?.url
+          ? upd.portable_asset.url
+          : upd.release_url;
       dlBtn.addEventListener("click", async () => {
+        if (!targetUrl) return;
         try {
-          await api("POST", "/api/open-url", { url: upd.release_url });
+          await api("POST", "/api/open-url", { url: targetUrl });
         } catch (_) {
-          window.open(upd.release_url, "_blank");
+          window.open(targetUrl, "_blank");
         }
       });
     }
@@ -71,6 +108,91 @@ export function renderUpdateStatus() {
 
   box.className = "update-status-box ok";
   box.innerHTML = `<span>Tenés la última versión instalada (<strong>v${esc(upd.current_version || state.snapshot.app_version)}</strong>).</span>`;
+}
+
+export function handleUpdateProgress(prog) {
+  if (!prog) return;
+  if (state.snapshot) state.snapshot.update_install_state = prog;
+
+  const progWrap = document.getElementById("upd-modal-progress-wrap");
+  const progTxt = document.getElementById("upd-modal-progress-text");
+  const progPct = document.getElementById("upd-modal-progress-pct");
+  const progFill = document.getElementById("upd-modal-progress-fill");
+  const errEl = document.getElementById("upd-modal-error");
+  const installBtn = document.getElementById("btn-upd-modal-install");
+  const cancelBtn = document.getElementById("upd-modal-cancel");
+
+  const stage = prog.stage || "idle";
+  const active = ["downloading_checksum", "downloading", "verifying", "verified", "launching"].includes(stage);
+  if (progWrap) progWrap.classList.toggle("hidden", !active);
+  if (active) {
+    const pct = Math.max(0, Math.min(100, Math.round(Number(prog.percent || 0))));
+    if (progTxt) progTxt.textContent = prog.message || "Procesando...";
+    if (progPct) progPct.textContent = `${pct}%`;
+    if (progFill) progFill.style.width = `${pct}%`;
+    if (errEl) errEl.classList.add("hidden");
+    if (installBtn) {
+      installBtn.disabled = true;
+      installBtn.textContent = stage === "launching" ? "Reiniciando..." : "Descargando...";
+    }
+    if (cancelBtn) cancelBtn.disabled = stage === "launching";
+  } else if (stage === "error") {
+    if (errEl) {
+      errEl.classList.remove("hidden");
+      errEl.textContent = prog.error || "Error al aplicar la actualización.";
+    }
+    if (installBtn) {
+      installBtn.disabled = false;
+      installBtn.textContent = "Reintentar actualización";
+    }
+    if (cancelBtn) cancelBtn.disabled = false;
+  }
+}
+
+export function openUpdateModal() {
+  const overlay = document.getElementById("update-modal-overlay");
+  const upd = state.snapshot?.update_status;
+  if (!overlay || !upd || !upd.update_available) return;
+
+  const mode = state.snapshot?.runtime_mode || "portable";
+  const oneClick = canOneClickInstall(upd);
+
+  document.getElementById("upd-modal-title").textContent = `LSDMix v${upd.latest_version} disponible`;
+  document.getElementById("upd-modal-sub").textContent = oneClick
+    ? `Versión actual: v${state.snapshot.app_version} · Descarga segura verificada por SHA-256.`
+    : `Versión actual: v${state.snapshot.app_version} · Descarga oficial desde GitHub Releases.`;
+
+  const modeBadge = document.getElementById("upd-modal-mode-badge");
+  modeBadge.textContent = MODE_LABELS[mode] || mode;
+  modeBadge.className = `mode-tag ${mode === "installed" ? "dsp" : "vol"}`;
+
+  const notesEl = document.getElementById("upd-modal-notes");
+  notesEl.textContent = upd.release_notes || "Sin notas de versión detalladas en este release.";
+
+  document.getElementById("upd-modal-portable-hint").classList.toggle("hidden", mode === "installed");
+  const installBtn = document.getElementById("btn-upd-modal-install");
+  installBtn.classList.toggle("hidden", !oneClick);
+  installBtn.disabled = false;
+  installBtn.textContent = "Actualizar ahora (1 clic)";
+
+  const ghBtn = document.getElementById("btn-upd-modal-github");
+  ghBtn.textContent =
+    mode !== "installed" && upd.portable_asset?.url ? "Descargar ZIP portable ↗" : "Abrir en GitHub ↗";
+
+  document.getElementById("upd-modal-error").classList.add("hidden");
+  document.getElementById("upd-modal-progress-wrap").classList.add("hidden");
+  document.getElementById("upd-modal-cancel").disabled = false;
+
+  if (state.snapshot?.update_install_state && state.snapshot.update_install_state.stage !== "idle") {
+    handleUpdateProgress(state.snapshot.update_install_state);
+  }
+  overlay.classList.remove("hidden");
+}
+
+export function closeUpdateModal() {
+  const stage = state.snapshot?.update_install_state?.stage;
+  if (stage === "launching") return;
+  document.getElementById("update-modal-overlay")?.classList.add("hidden");
 }
 
 export async function runManualUpdateCheck(triggerBtn = null, onDone = null) {
@@ -408,6 +530,12 @@ export function bindSettingsEvents(onSwitchTab, onHeaderRefresh = null, onStateR
 
   window.addEventListener("keydown", async (ev) => {
     if (ev.key === "Escape") {
+      const um = document.getElementById("update-modal-overlay");
+      if (um && !um.classList.contains("hidden")) {
+        ev.preventDefault();
+        closeUpdateModal();
+        return;
+      }
       const wn = document.getElementById("whats-new-overlay");
       if (wn && !wn.classList.contains("hidden")) {
         ev.preventDefault();
@@ -549,4 +677,48 @@ export function bindSettingsEvents(onSwitchTab, onHeaderRefresh = null, onStateR
   if (wnClose) wnClose.addEventListener("click", () => closeWhatsNewModal());
   const wnOk = document.getElementById("wn-btn-ok");
   if (wnOk) wnOk.addEventListener("click", () => closeWhatsNewModal());
+
+  // Update modal bindings
+  const updClose = document.getElementById("upd-modal-close");
+  if (updClose) updClose.addEventListener("click", closeUpdateModal);
+  const updCancel = document.getElementById("upd-modal-cancel");
+  if (updCancel) updCancel.addEventListener("click", closeUpdateModal);
+  const updOv = document.getElementById("update-modal-overlay");
+  if (updOv) {
+    updOv.addEventListener("click", (ev) => {
+      if (ev.target.id === "update-modal-overlay") closeUpdateModal();
+    });
+  }
+  const updGhBtn = document.getElementById("btn-upd-modal-github");
+  if (updGhBtn) {
+    updGhBtn.addEventListener("click", async () => {
+      const upd = state.snapshot?.update_status;
+      if (!upd) return;
+      const mode = state.snapshot?.runtime_mode || "portable";
+      const targetUrl =
+        mode !== "installed" && upd.portable_asset?.url ? upd.portable_asset.url : upd.release_url;
+      if (!targetUrl) return;
+      try {
+        await api("POST", "/api/open-url", { url: targetUrl });
+      } catch (_) {
+        window.open(targetUrl, "_blank");
+      }
+    });
+  }
+  const updInstBtn = document.getElementById("btn-upd-modal-install");
+  if (updInstBtn) {
+    updInstBtn.addEventListener("click", async () => {
+      try {
+        const res = await api("POST", "/api/updates/install");
+        if (res?.state) handleUpdateProgress(res.state);
+      } catch (err) {
+        let msg = err.message || "No se pudo iniciar la actualización.";
+        try {
+          const j = JSON.parse(msg);
+          if (j.detail) msg = j.detail;
+        } catch (_) {}
+        handleUpdateProgress({ stage: "error", percent: 0, message: "", error: msg });
+      }
+    });
+  }
 }

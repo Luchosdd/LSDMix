@@ -6,7 +6,9 @@ import ctypes
 from ctypes import wintypes
 from datetime import datetime
 import math
+import os
 import sys
+from pathlib import Path
 import threading
 import time
 import uuid
@@ -28,8 +30,14 @@ from lsdmix.engine_client import (
     probe_engine_capabilities,
     set_endpoint_master_volume,
 )
+from lsdmix.paths import get_runtime_mode
 from lsdmix.sessions import list_audio_sessions
-from lsdmix.updates import CHANGELOG, check_for_updates
+from lsdmix.updates import (
+    CHANGELOG,
+    check_for_updates,
+    download_and_verify_installer,
+    spawn_detached_updater_helper,
+)
 
 
 def _is_pid_alive(pid: int) -> bool:
@@ -93,6 +101,13 @@ class LSDMixService:
         self._stopped: bool = False
         self._last_error: str | None = None
         self._update_status: dict[str, Any] | None = None
+        self._update_install_lock = threading.Lock()
+        self._update_install_state: dict[str, Any] = {
+            "stage": "idle",
+            "percent": 0,
+            "message": "",
+            "error": None,
+        }
         self._telemetry_listeners: list[Callable[[dict[str, Any]], None]] = []
         self._telemetry_consumers: set[str] = set()
         cur_eng = str(self.store.state.get("mic_dsp", {}).get("engine", "deepfilternet3") or "deepfilternet3")
@@ -294,6 +309,79 @@ class LSDMixService:
         if broadcast:
             self._emit_event({"type": "state", "data": self.get_snapshot()})
         return res
+
+    def start_one_click_update(
+        self,
+        on_request_quit: Callable[[], None] | None = None,
+    ) -> dict[str, Any]:
+        """Download, SHA-256 verify, and apply the latest Setup.exe silently (installed mode only)."""
+        if get_runtime_mode() != "installed":
+            raise ValueError(
+                "La actualización en 1 clic solo está disponible en el modo instalado. "
+                "En modo portable descargá el archivo .zip desde GitHub."
+            )
+        with self._lock:
+            upd = dict(self._update_status or {})
+        if not upd.get("ok") or not upd.get("update_available"):
+            raise ValueError("Primero buscá actualizaciones para confirmar que hay una nueva versión.")
+        if not upd.get("installer_asset") or not upd.get("checksums_asset"):
+            raise ValueError(
+                "El release no contiene LSDMix_Setup.exe o SHA256SUMS.txt. Podés descargarlo manualmente desde GitHub."
+            )
+
+        with self._update_install_lock:
+            cur_stage = self._update_install_state.get("stage", "idle")
+            if cur_stage in ("downloading_checksum", "downloading", "verifying", "verified", "launching"):
+                raise ValueError("Ya hay una descarga de actualización en curso.")
+            self._update_install_state = {
+                "stage": "downloading_checksum",
+                "percent": 2,
+                "message": "Preparando descarga segura...",
+                "error": None,
+            }
+            initial_state = dict(self._update_install_state)
+
+        self._emit_event({"type": "update_progress", "data": initial_state})
+
+        def _on_progress(prog: dict[str, Any]) -> None:
+            with self._update_install_lock:
+                self._update_install_state = dict(prog)
+                payload = dict(self._update_install_state)
+            self._emit_event({"type": "update_progress", "data": payload})
+
+        def _worker() -> None:
+            try:
+                installer_path, work_dir = download_and_verify_installer(upd, on_progress=_on_progress)
+                _on_progress(
+                    {
+                        "stage": "launching",
+                        "percent": 100,
+                        "message": "Cerrando LSDMix e instalando actualización...",
+                        "error": None,
+                    }
+                )
+                spawn_detached_updater_helper(
+                    installer_path=installer_path,
+                    parent_pid=os.getpid(),
+                    relaunch_exe=Path(sys.executable).resolve(),
+                    work_dir=work_dir,
+                )
+                time.sleep(0.25)
+                if on_request_quit is not None:
+                    on_request_quit()
+            except Exception as exc:
+                err_state = {
+                    "stage": "error",
+                    "percent": 0,
+                    "message": "",
+                    "error": str(exc),
+                }
+                with self._update_install_lock:
+                    self._update_install_state = dict(err_state)
+                self._emit_event({"type": "update_progress", "data": err_state})
+
+        threading.Thread(target=_worker, name="LSDMixUpdater", daemon=True).start()
+        return {"ok": True, "state": initial_state}
 
     def get_diagnostic_report(self) -> str:
         return build_diagnostic_report(self.get_snapshot())
@@ -1369,8 +1457,10 @@ class LSDMixService:
                 )
             return {
                 "app_version": __version__,
+                "runtime_mode": get_runtime_mode(),
                 "changelog": CHANGELOG,
                 "update_status": self._update_status,
+                "update_install_state": dict(self._update_install_state),
                 "engine_running": self._engine_running,
                 "last_error": self._last_error,
                 "engine_capabilities": self._engine_capabilities,

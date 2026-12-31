@@ -23,7 +23,7 @@ from lsdmix.flyout_window import QuickVolumeFlyout
 from lsdmix.server import create_app
 from lsdmix.service import LSDMixService
 from lsdmix.tray import LSDMixTray, export_app_ico
-from lsdmix.paths import get_app_root, get_ui_launch_cmd
+from lsdmix.paths import get_app_root, get_data_dir, get_ui_launch_cmd
 from lsdmix.ui_window import WINDOW_TITLE
 
 HOST = "127.0.0.1"
@@ -34,7 +34,7 @@ def _ensure_stdio_for_pythonw() -> None:
     if sys.stdout is not None and sys.stderr is not None:
         return
     try:
-        log_dir = get_app_root() / "data"
+        log_dir = get_data_dir()
         log_dir.mkdir(parents=True, exist_ok=True)
         log_path = log_dir / "lsdmix.log"
         mode = "w" if (log_path.exists() and log_path.stat().st_size > 1_000_000) else "a"
@@ -168,7 +168,7 @@ def restore_audio_emergency(
     if show_dialog and sys.platform == "win32":
         if not vbus_ids:
             msg = (
-                "No se encontraron cables virtuales de LSDMix en data\\lsdmix_state.json.\n\n"
+                f"No se encontraron cables virtuales de LSDMix en:\n{target_state}\n\n"
                 "Si alguna app quedó sin sonido, podés ir a Windows → Configuración → "
                 "Sistema → Sonido → Mezclador de volumen y pulsar «Restablecer»."
             )
@@ -377,7 +377,11 @@ class LSDMixApplication:
         self.url = f"http://{host}:{port}"
         self.open_ui_on_start = open_ui
         self.service = LSDMixService()
-        self.app = create_app(self.service, on_open_main=self.open_window)
+        self.app = create_app(
+            self.service,
+            on_open_main=self.open_window,
+            on_request_quit=self.quit,
+        )
         self._ui_proc: subprocess.Popen[Any] | None = None
         self._flyout = QuickVolumeFlyout(service=self.service, on_open_main=self.open_window)
         self._ui_lock = threading.Lock()
@@ -458,6 +462,16 @@ class LSDMixApplication:
 
         self._flyout.start()
         self.service.start()
+        try:
+            from lsdmix.autostart import sync_autostart_path_if_enabled
+
+            sync_autostart_path_if_enabled(
+                minimized=bool(
+                    self.service.store.state.get("settings", {}).get("start_minimized", True)
+                )
+            )
+        except Exception:
+            pass
 
         should_open_ui = self.open_ui_on_start and not bool(
             self.service.store.state.get("settings", {}).get("start_minimized", False)

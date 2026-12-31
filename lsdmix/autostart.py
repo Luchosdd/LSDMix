@@ -36,19 +36,39 @@ def get_autostart_command(minimized: bool = True) -> str:
     return cmd
 
 
-def is_autostart_enabled() -> bool:
+def get_registered_autostart_command() -> str:
+    """Return the raw command registered under HKCU Run for LSDMix, or '' if missing."""
     if sys.platform != "win32":
-        return False
+        return ""
     try:
         import winreg
 
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY_PATH, 0, winreg.KEY_READ) as key:
             val, _ = winreg.QueryValueEx(key, APP_VALUE_NAME)
-            return bool(str(val).strip())
+            return str(val or "").strip()
     except FileNotFoundError:
-        return False
+        return ""
     except Exception:
+        return ""
+
+
+def is_autostart_enabled() -> bool:
+    return bool(get_registered_autostart_command())
+
+
+def sync_autostart_path_if_enabled(minimized: bool = True) -> bool:
+    """If autostart is already enabled for frozen LSDMix, update stale paths (e.g. portable -> installed)."""
+    from lsdmix.paths import is_frozen
+
+    if sys.platform != "win32" or not is_frozen():
         return False
+    current = get_registered_autostart_command()
+    if not current:
+        return False
+    expected = get_autostart_command(minimized=minimized)
+    if current.lower() == expected.lower():
+        return False
+    return set_autostart(True, minimized=minimized)
 
 
 def set_autostart(enabled: bool, minimized: bool = True) -> bool:

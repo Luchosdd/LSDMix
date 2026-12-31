@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 _NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
-from lsdmix.paths import get_app_root, get_engine_bin
+from lsdmix.paths import get_app_root, get_data_dir, get_engine_bin
 
 PROJECT_ROOT = get_app_root()
 DEFAULT_ENGINE_BIN = get_engine_bin()
@@ -239,7 +239,7 @@ class LSDMixEngineClient:
         # Redirect stderr to a capped log file (never leave stderr=PIPE undrained -> prevents 4KB pipe deadlock)
         stderr_target: Any = subprocess.DEVNULL
         try:
-            log_dir = PROJECT_ROOT / "data"
+            log_dir = get_data_dir()
             log_dir.mkdir(parents=True, exist_ok=True)
             log_path = log_dir / "lsdmix-engine.log"
             mode = "w" if (log_path.exists() and log_path.stat().st_size > 1_000_000) else "a"

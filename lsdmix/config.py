@@ -12,12 +12,12 @@ from pathlib import Path
 from typing import Any
 
 from lsdmix import __version__
-from lsdmix.paths import get_app_root
+from lsdmix.paths import get_app_root, get_data_dir, get_state_file
 
 PROJECT_ROOT = get_app_root()
 PRESETS_DIR = PROJECT_ROOT / "presets"
-DATA_DIR = PROJECT_ROOT / "data"
-STATE_FILE = DATA_DIR / "lsdmix_state.json"
+DATA_DIR = get_data_dir()
+STATE_FILE = get_state_file()
 USER_PROFILE_FILE = PRESETS_DIR / "user_profile.json"
 CURATED_CATALOG_FILE = PRESETS_DIR / "catalog_curated.json"
 CATALOG_FILE = PRESETS_DIR / "sonar_catalog_full.json"
@@ -763,6 +763,7 @@ class ConfigStore:
             raise ValueError("El archivo no es un backup válido de LSDMix.")
         known_keys = {
             "lsdmix_backup_version",
+            "schema_version",
             "custom_presets",
             "preset_favorites",
             "mic_profiles",

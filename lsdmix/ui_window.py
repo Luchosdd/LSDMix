@@ -68,9 +68,9 @@ def _ensure_stdio() -> None:
     if sys.stdout is not None and sys.stderr is not None:
         return
     try:
-        from lsdmix.paths import get_app_root
+        from lsdmix.paths import get_data_dir
 
-        log_dir = get_app_root() / "data"
+        log_dir = get_data_dir()
         log_dir.mkdir(parents=True, exist_ok=True)
         log_path = log_dir / "lsdmix-ui.log"
         mode = "w" if (log_path.exists() and log_path.stat().st_size > 1_000_000) else "a"

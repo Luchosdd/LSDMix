@@ -25,23 +25,24 @@
 
 Al cerrar la ventana principal, la interfaz se descarga por completo de la RAM (**0 procesos WebView2**) y solo queda el motor en segundo plano junto al reloj consumiendo **`~0.1–0.2%` de CPU** (con telemetría pausada `0/s` en reposo).
 
-<!-- Capturas de LSDMix v1.1.1 (agregar imágenes aquí) -->
+<!-- Capturas de LSDMix v1.2.0 (agregar imágenes aquí) -->
 
 ---
 
 ## Características principales
 
-- **Mezclador Multi-Bus con EQ de 10 bandas simultáneo:** cada canal tiene su propio volumen, mute, medidor VU en vivo, asignación de apps (arrastrar y soltar o botón `+`) y ecualizador independiente con más de 75 perfiles curados + perfiles propios.
-- **4 Motores de Cancelación de Ruido por IA + Silero VAD:** elegí el motor que mejor se adapte a tu PC. Los motores que no usás quedan descargados y consumen **0 MB**. Incluye Noise Gate inteligente, nivelador/boost de voz y ecualizador de voz.
-- **Prueba rápida de micrófono (10 s):** grabá tu voz ya procesada (post-DSP) en RAM y escuchate directo en tus auriculares para calibrar tu micrófono sin molestar a nadie en Discord.
-- **Menú rápido en el tray (estilo EarTrumpet):** icono de volumen junto al reloj que abre en `<5 ms` para subir/bajar cualquier canal y mover el **ChatMix** sin abrir la app completa.
+- **Mezclador Multi-Bus con EQ paramétrico de 10 bandas simultáneo:** cada canal tiene su propio volumen, mute, medidor VU en vivo, asignación de apps (arrastrar y soltar o botón `+`) y ecualizador de nivel estudio con curva individual sombreada, tooltip live, **Auto-Preamp**, comparador **A/B**, **Bypass real**, **Undo/Redo (`Ctrl+Z`/`Ctrl+Y`)**, favoritos `★`, tags rápidos (*Gaming, Películas, Música, Voz*) y protección de presets de fábrica.
+- **Calibración de auriculares desde AutoEq.app en 1 clic (multi-canal):** pegá o cargá un archivo EqualizerAPO (`.txt`) desde [AutoEq.app](https://autoeq.app/) y aplicá la curva exacta de tus auriculares a **Juego, Medios y Aux** de una sola vez (también podés exportar tus perfiles a formato EqualizerAPO).
+- **4 Motores de Cancelación de Ruido por IA + Silero VAD + Modo Crudo + Perfiles de Micrófono:** elegí entre `RNNoise`, `DeepFilterNet 3`, `DPDFNet 48k`, `NVIDIA RTX`, `Sin IA` o **`Crudo`** (audio puro sin filtros). Guardá perfiles completos de micrófono (ej. *NVIDIA RTX Stream* vs *DeepFilterNet Gaming*) y cambialos desde la app, la bandeja o un atajo global. Los motores inactivos consumen **0 MB**.
+- **Prueba rápida de micrófono (10 s) y tooltips `(i)` explicativos:** grabá tu voz procesada en RAM para escucharte tal como salís en Discord y consultá la explicación de cada slider sin adivinar.
+- **Menú rápido en el tray (estilo EarTrumpet):** icono de volumen junto al reloj que abre en `<5 ms` para subir/bajar cualquier canal (Maestro sincronizado bidireccionalmente con Windows) y mover el **ChatMix** sin abrir la app completa.
 - **ChatMix:** balanceá con un solo deslizador el volumen entre **Juego** y **Chat (Discord)** al instante.
 - **Cambio automático de auriculares y micrófono (Auto-Fallback):** si enchufás tus auriculares inalámbricos por cable USB para cargarlos (o desconectás un dispositivo), LSDMix cambia tanto la salida como el micrófono automáticamente en ~3 segundos según tu lista de prioridad.
-- **Atajos globales de teclado nativos (`RegisterHotKey`):** asigná teclas para subir/bajar volumen, mutear cualquier canal o mover ChatMix dentro de cualquier juego (**0% CPU en reposo**, sin hooks de teclado).
+- **Atajos globales de teclado nativos (`RegisterHotKey`):** controlá volumen, mute, ChatMix, **Mic Crudo / IA**, **Perfiles de Micrófono** y **EQ favoritos de Juego** sin salir de tus partidas (**0% CPU en reposo**, sin hooks de teclado).
 - **5 Temas sincronizados** (*Obsidian, AMOLED, Nord, Espresso y Modo Claro*) aplicados en vivo tanto en la app como en el menú rápido del tray.
 - **Modo Simple o Modo Completo (con EQ):** elegí en el asistente o en Configuración si querés una vista ultra limpia (solo Mezcla, Micrófono y Dispositivos, con un único cable `VB-CABLE`) o el modo completo con ecualizadores simultáneos por canal.
-- **Actualizaciones manuales (Zero Telemetry) y Diagnóstico en 1 clic:** botón para comprobar si salió un release nuevo en GitHub (con chequeo automático opcional apagado por defecto), modal **What's New** al actualizar y botón **Copiar diagnóstico** sanitizado sin datos personales.
-- **Asistente guiado de 4 pasos:** al abrirlo por primera vez te guía en menos de 5 minutos para elegir modo, cables, auriculares, qué canales llevan EQ, motor IA, Discord y juegos.
+- **Instalador sin administrador + Actualizador 1-clic (SHA-256) + Backup `.json`:** elegí entre instalador por usuario (`Setup.exe` con datos en `%APPDATA%\LSDMix\` y actualización opt-in en 1 clic verificada por SHA-256) o versión `Portable.zip`. Exportá/restaurá toda tu config en 1 archivo `.json` o copiá un diagnóstico técnico sanitizado en 1 clic.
+- **Asistente guiado de 4 pasos:** al abrirlo por primera vez te guía en menos de 5 minutos para elegir modo, importar una config portable previa, cables, auriculares, qué canales llevan EQ, motor IA, Discord y juegos.
 
 ---
 
@@ -74,26 +75,35 @@ El motor trabaja sobre **WASAPI en modo compartido** y adapta automáticamente c
 
 ## Descarga e instalación rápida (Windows 10 / 11)
 
-No necesitás instalar Python ni Rust.
+No necesitás instalar Python ni Rust. Elegí la versión que prefieras desde **[Releases](../../releases)**:
 
-1. Descargá **`LSDMix_v1.1.2_Portable.zip`** (~48 MB) desde la sección **[Releases](../../releases)**.
-2. Descomprimí la carpeta en una ubicación fija (por ejemplo `C:\Apps\LSDMix`).
-3. Ejecutá **`LSDMix.exe`** *(incluye `LSDMix.exe.config` y desbloqueo automático de `Zone.Identifier` para funcionar directo aunque descomprimas con el Explorador de Windows).*
-4. Seguí el **asistente de 4 pasos** que se abre automáticamente:
-   - **Paso 1 — Modo y Cables virtuales (gratis y firmados por Microsoft):**
-     - Elegí entre **Modo Simple** (volumen por app, ChatMix e IA de mic con un solo cable) o **Modo Completo** (ecualizadores simultáneos por canal).
-     - **[VB-CABLE](https://vb-audio.com/Cable/)** *(recomendado)*: esencial para enviar tu micrófono limpio con IA a Discord y juegos.
-     - **[VB-Audio Hi-Fi Cable](https://vb-audio.com/Cable/index.htm)** *(opcional)*: sirve **solo para poder ecualizar** un canal de salida (por ejemplo *Juego* o *Aux*). Sin cables extra, el volumen independiente, mute, atajos y ChatMix funcionan igual en modo Directo.
-     - Si ya tenés otros cables virtuales firmados (`VB-CABLE A/B`, `VoiceMeeter`) LSDMix los detecta automáticamente. Si tenés `Steam Streaming` instalado, el asistente te pregunta si querés aprovecharlo para sumar más buses con EQ simultáneo (avisando la compatibilidad con *Steam Remote Play*).
-   - **Paso 2 — Auriculares, Micrófono y canales con EQ:** elegís tus dispositivos físicos, qué canales llevan ecualizador independiente y LSDMix conecta los cables virtuales automáticamente.
-   - **Paso 3 — Motor IA:** elegís el motor según tu PC.
-   - **Paso 4 — Discord y Juegos:** seleccioná **`CABLE Output (VB-Audio Virtual Cable)`** como dispositivo de entrada (micrófono) en Discord y en tus juegos con chat de voz (o ponelo como micrófono predeterminado en Windows para que todos los juegos lo tomen solos).
+### Opción A — Instalador recomendado (`LSDMix_v1.2.0_Setup.exe`, ~43 MB)
+- Instala por usuario en `%LOCALAPPDATA%\Programs\LSDMix\` (**sin permisos de administrador**).
+- Guarda tus perfiles y configuración en `%APPDATA%\LSDMix\` para que futuras actualizaciones nunca pisen tus datos.
+- Crea accesos directos en el Menú Inicio, entrada en *Aplicaciones de Windows* (con desinstalador limpio que restaura el audio y borra el inicio automático) y habilita el **actualizador en 1 clic verificado por SHA-256**.
+- *(Si Windows SmartScreen muestra un aviso la primera vez por no tener firma comercial, hacé clic en **Más información → Ejecutar de todas formas**.)*
+
+### Opción B — Portable (`LSDMix_v1.2.0_Portable.zip`, ~48 MB)
+1. Descomprimí la carpeta en una ubicación fija (por ejemplo `C:\Apps\LSDMix`).
+2. Ejecutá **`LSDMix.exe`** *(incluye `portable.flag`, `LSDMix.exe.config` y desbloqueo automático de `Zone.Identifier`)*. Todos tus datos viven en `.\data\lsdmix_state.json`.
+
+### Asistente inicial (4 pasos)
+Al abrir LSDMix por primera vez, el asistente te guía en menos de 5 minutos:
+- **Paso 1 — Modo, Migración y Cables virtuales (gratis y firmados por Microsoft):**
+  - Si venís de una versión portable anterior, podés importar tu `lsdmix_state.json` (o un backup `.json`) en 1 clic.
+  - Elegí entre **Modo Simple** (volumen por app, ChatMix e IA de mic con un solo cable) o **Modo Completo** (ecualizadores simultáneos por canal).
+  - **[VB-CABLE](https://vb-audio.com/Cable/)** *(recomendado)*: esencial para enviar tu micrófono limpio con IA a Discord y juegos.
+  - **[VB-Audio Hi-Fi Cable](https://vb-audio.com/Cable/index.htm)** *(opcional)*: sirve **solo para poder ecualizar** un canal de salida (por ejemplo *Juego* o *Aux*). Sin cables extra, el volumen independiente, mute, atajos y ChatMix funcionan igual en modo Directo.
+  - Si ya tenés otros cables virtuales firmados (`VB-CABLE A/B`, `VoiceMeeter`) LSDMix los detecta automáticamente. Si tenés `Steam Streaming` instalado, el asistente te pregunta si querés aprovecharlo para sumar más buses con EQ simultáneo (avisando la compatibilidad con *Steam Remote Play*).
+- **Paso 2 — Auriculares, Micrófono y canales con EQ:** elegís tus dispositivos físicos, qué canales llevan ecualizador independiente y LSDMix conecta los cables virtuales automáticamente.
+- **Paso 3 — Motor IA:** elegís el motor según tu PC.
+- **Paso 4 — Discord y Juegos:** seleccioná **`CABLE Output (VB-Audio Virtual Cable)`** como dispositivo de entrada (micrófono) en Discord y en tus juegos con chat de voz (o ponelo como micrófono predeterminado en Windows para que todos los juegos lo tomen solos).
 
 ### Cómo actualizar sin perder tu configuración
 
-1. Cerrá LSDMix desde la bandeja del sistema (clic derecho → **Salir**).
-2. Conservá tu carpeta **`data\`** (ahí vive `lsdmix_state.json` con tus presets, reglas, atajos y dispositivos).
-3. Reemplazá el resto de los archivos por los del nuevo `LSDMix_vX.X.X_Portable.zip` y abrí `LSDMix.exe` (se mostrará el resumen de cambios en el modal **What's New**).
+- **Si usás el Instalador (`Setup.exe`):** cuando salga una nueva versión el botón superior se ilumina; hacé clic en **Actualizar ahora (1 clic)** y LSDMix descarga, verifica el hash **SHA-256**, actualiza y se relanza conservando toda tu config en `%APPDATA%\LSDMix\`.
+- **Si venís de Portable y querés pasarte al Instalador:** cerrá el portable viejo, guardá `data\lsdmix_state.json`, instalá `LSDMix_v1.2.0_Setup.exe` y en el **Paso 1 del Asistente** (o *Configuración → Restaurar backup*) elegí **Importar JSON** con ese archivo.
+- **Si preferís seguir en Portable:** cerrá LSDMix desde la bandeja (clic derecho → **Salir**), conservá tu carpeta **`data\`**, reemplazá el resto de los archivos por los del nuevo `LSDMix_vX.X.X_Portable.zip` y abrí `LSDMix.exe`.
 
 ---
 
@@ -163,11 +173,16 @@ python -m venv .venv
 .\LSDMix.bat
 ```
 
-### Generar paquete portable para GitHub Releases
+### Generar artefactos de release (Portable + Instalador Inno Setup + SHA-256)
 ```powershell
-.\build_release.ps1 -Version "1.1.2"
+.\build_release.ps1 -Version "1.2.0"
 ```
-Genera `dist\LSDMix_v1.1.2_Portable.zip` (~48 MB) listo para subir a **GitHub Releases**.
+Genera en `dist\` los 3 archivos listos para subir juntos a **GitHub Releases**:
+- `LSDMix_v1.2.0_Setup.exe` (instalador Inno Setup 6 por usuario, ~43 MB)
+- `LSDMix_v1.2.0_Portable.zip` (paquete portable con `portable.flag`, ~48 MB)
+- `SHA256SUMS.txt` (hashes SHA-256 usados por el actualizador en 1 clic)
+
+*(Usá `-SkipInstaller` si compilás en una máquina sin Inno Setup 6.)*
 
 ---
 

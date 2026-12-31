@@ -1,7 +1,7 @@
 /* First-Run Friendly 4-Step Setup Wizard (Cables -> Audio -> AI Engine -> Discord & Games) */
 
 import { ENGINE_CATALOG, ENGINE_ICONS, VIRTUAL_KEYWORDS } from "./constants.js";
-import { api, esc, showToast, state } from "./state.js";
+import { api, esc, preloadAllChannelPresets, showToast, state } from "./state.js";
 
 const TOTAL_STEPS = 4;
 const ALL_BUS_CHANNELS = ["game", "chat", "media", "aux"];
@@ -578,5 +578,41 @@ export function bindWizardEvents(onSyncAll) {
   const reopenBtn = document.getElementById("btn-reopen-wizard");
   if (reopenBtn) {
     reopenBtn.addEventListener("click", () => openSetupWizard());
+  }
+
+  const wizPortableBtn = document.getElementById("wiz-btn-import-portable");
+  const wizPortableInput = document.getElementById("wiz-portable-file-input");
+  if (wizPortableBtn && wizPortableInput) {
+    wizPortableBtn.addEventListener("click", () => wizPortableInput.click());
+    wizPortableInput.addEventListener("change", () => {
+      const file = wizPortableInput.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const parsed = JSON.parse(String(reader.result || "{}"));
+          const res = await api("POST", "/api/backup/import", { backup: parsed });
+          await preloadAllChannelPresets();
+          state.snapshot = res.state;
+          if (state.snapshot?.settings?.simple_mode) wizardState.simpleMode = true;
+          renderCurrentStep();
+          onSyncAll(true);
+          const s = res.summary || {};
+          showToast(
+            `Configuración portable importada: ${s.custom_presets ?? 0} EQ · ${s.mic_profiles ?? 0} Mic · ${s.app_rules ?? 0} reglas`
+          );
+        } catch (err) {
+          let msg = err.message || "Archivo inválido.";
+          try {
+            const j = JSON.parse(msg);
+            if (j.detail) msg = j.detail;
+          } catch (_) {}
+          showToast(`No se pudo importar: ${msg}`);
+        } finally {
+          wizPortableInput.value = "";
+        }
+      };
+      reader.readAsText(file, "utf-8");
+    });
   }
 }
